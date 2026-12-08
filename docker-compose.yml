@@ -1,0 +1,49 @@
+services:
+  gtfs-studio:
+    build: .
+    container_name: gtfs-studio
+    restart: unless-stopped
+    mem_limit: 9g
+    memswap_limit: 9g
+    cpus: "1.8"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      SHOW_BROWSER: "false"
+      GTFS_MAX_UPLOAD_MB: "${GTFS_MAX_UPLOAD_MB:-100}"
+      GTFS_RAM_SOFT_PCT: "${GTFS_RAM_SOFT_PCT:-75}"
+      GTFS_RAM_HARD_PCT: "${GTFS_RAM_HARD_PCT:-88}"
+      GTFS_IDLE_TIMEOUT_SEC: "${GTFS_IDLE_TIMEOUT_SEC:-1800}"
+      GTFS_MAX_LOADED_SESSIONS: "${GTFS_MAX_LOADED_SESSIONS:-20}"
+      GTFS_MAX_VALIDATORS: "${GTFS_MAX_VALIDATORS:-1}"
+      GTFS_JAVA_XMX: "${GTFS_JAVA_XMX:-2g}"
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: gtfs-caddy
+    restart: unless-stopped
+    depends_on:
+      gtfs-studio:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:-161-153-23-69.sslip.io}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

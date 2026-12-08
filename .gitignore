@@ -1,0 +1,44 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+.build-venv/
+
+# PyInstaller / local desktop build artifacts
+build/
+dist/
+*.spec
+jre/
+
+# Large binaries, validator JAR, GTFS feeds & deploy archives
+*.jar
+*.zip
+*.tar.gz
+*.tgz
+
+# Environment config, secrets & SSH keys
+.env
+.env.*
+*.key
+*.pem
+*.pub
+
+# Logs & temp files
+*.log
+tmp/
+temp/
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

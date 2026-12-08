@@ -1,0 +1,17 @@
+.git/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+dist/
+build/
+*.spec
+*.jar
+*.zip
+*.log
+.venv/
+venv/
+jre/
+.env
+.pytest_cache/
+verify_*.py

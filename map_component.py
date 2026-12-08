@@ -1,0 +1,552 @@
+import json
+import logging
+import re
+
+import pandas as pd
+from nicegui import background_tasks, run, ui
+
+from state import AppState, resource_path
+
+logger = logging.getLogger(__name__)
+_CACHED_RAIL_GEOJSON = None
+
+
+def parse_hex_color(hex_str, default_rgb: list[int]) -> list[int]:
+    if not isinstance(hex_str, str):
+        return default_rgb
+    s = hex_str.strip().lstrip("#")
+    if len(s) == 6:
+        try:
+            return [int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)]
+        except ValueError:
+            return default_rgb
+    return default_rgb
+
+
+def _natural_sort_key(text: str):
+    return [
+        (0, int(part)) if part.isdigit() else (1, part.lower())
+        for part in re.split(r"(\d+)", str(text))
+        if part
+    ]
+
+
+def _clean_str(val) -> str:
+    if val is None or pd.isna(val):
+        return ""
+    return str(val).strip()
+
+
+def load_metro_reference_geojson():
+    global _CACHED_RAIL_GEOJSON
+    if _CACHED_RAIL_GEOJSON is not None:
+        return _CACHED_RAIL_GEOJSON
+
+    rail_file = resource_path("LA_Metro_System.geojson")
+    if not rail_file.is_file():
+        return None
+    try:
+        with open(rail_file, "r", encoding="utf-8") as f:
+            geojson_data = json.load(f)
+        for feat in geojson_data.get("features", []):
+            props = feat.get("properties", {})
+            rgb = parse_hex_color(props.get("route_color", ""), [100, 100, 100])
+            props["line_color"] = rgb + [220]
+            line_name = (
+                props.get("route_long_name")
+                or props.get("route_desc")
+                or "Metro Rail"
+            )
+            props["tooltip_text"] = f"Metro Reference\nLine: {line_name}"
+        _CACHED_RAIL_GEOJSON = geojson_data
+        return geojson_data
+    except Exception as exc:
+        logger.warning("Failed to load Metro reference GeoJSON: %s", exc)
+        return None
+
+
+def build_feed_spatial_payload(
+    tables_dict: dict[str, pd.DataFrame],
+    feed_label: str,
+    default_rgb: list[int],
+    stop_rgba: list[int],
+    selected_shapes: list[str] | None = None,
+    show_stops: bool = True,
+    feed_gen: int = 0,
+):
+    del selected_shapes  # Filtering is handled client-side in Deck.gl
+    paths_out = []
+    stops_out = []
+    lats: list[float] = []
+    lons: list[float] = []
+
+    shape_meta: dict[str, dict] = {}
+
+    if "trips.txt" in tables_dict:
+        tr = tables_dict["trips.txt"]
+        if "shape_id" in tr.columns and not tr.empty:
+            tr_valid = tr.copy()
+            tr_valid["_sid"] = tr_valid["shape_id"].map(_clean_str)
+            tr_valid = tr_valid[tr_valid["_sid"] != ""]
+
+            headsign_by_shape: dict[str, str] = {}
+            if "trip_headsign" in tr_valid.columns:
+                hs_df = tr_valid[["_sid", "trip_headsign"]].copy()
+                hs_df["_hs"] = hs_df["trip_headsign"].map(_clean_str)
+                hs_df = hs_df[hs_df["_hs"] != ""].drop_duplicates(subset=["_sid", "_hs"])
+                if not hs_df.empty:
+                    for sid, grp in hs_df.groupby("_sid", sort=False):
+                        headsign_by_shape[sid] = " / ".join(grp["_hs"].tolist()[:2])
+
+            dir_by_shape: dict[str, str] = {}
+            if "direction_id" in tr_valid.columns:
+                d_df = tr_valid[["_sid", "direction_id"]].copy()
+                d_df["_dir"] = d_df["direction_id"].map(_clean_str)
+                d_df = d_df[d_df["_dir"] != ""].drop_duplicates(subset=["_sid", "_dir"])
+                if not d_df.empty:
+                    for sid, grp in d_df.groupby("_sid", sort=False):
+                        dir_by_shape[sid] = "/".join(sorted(grp["_dir"].tolist()))
+
+            if "route_id" in tr_valid.columns:
+                tr_routes = tr_valid.copy()
+                tr_routes["_rid"] = tr_routes["route_id"].map(_clean_str)
+                tr_routes = tr_routes[tr_routes["_rid"] != ""].drop_duplicates(subset=["_sid"])
+
+                ro = tables_dict.get("routes.txt")
+                if ro is not None and "route_id" in ro.columns and not ro.empty:
+                    ro_clean = ro.copy()
+                    ro_clean["_rid"] = ro_clean["route_id"].map(_clean_str)
+                    ro_clean = ro_clean.drop_duplicates(subset=["_rid"])
+                    merged = tr_routes[["_sid", "_rid"]].merge(ro_clean, on="_rid", how="left")
+                else:
+                    merged = tr_routes[["_sid", "_rid"]].copy()
+
+                for _, row in merged.iterrows():
+                    sid = row["_sid"]
+                    rkey = row["_rid"]
+                    short_n = _clean_str(row.get("route_short_name"))
+                    long_n = _clean_str(row.get("route_long_name"))
+                    rgb = parse_hex_color(row.get("route_color", ""), default_rgb)
+                    if short_n and long_n and short_n != long_n:
+                        display_label = f"{short_n} — {long_n}"
+                    else:
+                        display_label = short_n or long_n or rkey
+                    shape_meta[sid] = {
+                        "route_key": rkey,
+                        "short_name": short_n,
+                        "long_name": long_n,
+                        "label": display_label,
+                        "route_name": short_n or long_n or rkey,
+                        "color": rgb,
+                        "headsign": headsign_by_shape.get(sid, ""),
+                        "direction": dir_by_shape.get(sid, ""),
+                    }
+
+            for sid in tr_valid["_sid"].unique():
+                if sid not in shape_meta:
+                    shape_meta[sid] = {
+                        "route_key": "__unassigned__",
+                        "short_name": "",
+                        "long_name": "",
+                        "label": "Unassigned Shapes",
+                        "route_name": "N/A",
+                        "color": default_rgb,
+                        "headsign": headsign_by_shape.get(sid, ""),
+                        "direction": dir_by_shape.get(sid, ""),
+                    }
+
+    # 1. Shapes -> Paths & Grouped Route Tree
+    routes_map: dict[str, dict] = {}
+    if "shapes.txt" in tables_dict:
+        df_s = tables_dict["shapes.txt"].copy()
+        req = {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}
+        if req.issubset(df_s.columns) and not df_s.empty:
+            df_s["_sid"] = df_s["shape_id"].map(_clean_str)
+            df_s["shape_pt_lat"] = pd.to_numeric(df_s["shape_pt_lat"], errors="coerce")
+            df_s["shape_pt_lon"] = pd.to_numeric(df_s["shape_pt_lon"], errors="coerce")
+            df_s["shape_pt_sequence"] = pd.to_numeric(df_s["shape_pt_sequence"], errors="coerce")
+            df_s = df_s[df_s["_sid"] != ""].dropna(
+                subset=["shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"]
+            )
+
+            if not df_s.empty:
+                df_s = df_s.sort_values(["_sid", "shape_pt_sequence"])
+                for sid, grp in df_s.groupby("_sid", sort=False):
+                    meta = shape_meta.get(
+                        sid,
+                        {
+                            "route_key": "__unassigned__",
+                            "short_name": "",
+                            "long_name": "",
+                            "label": "Unassigned Shapes",
+                            "route_name": "N/A",
+                            "color": default_rgb,
+                            "headsign": "",
+                            "direction": "",
+                        },
+                    )
+                    coords = grp[["shape_pt_lon", "shape_pt_lat"]].values.tolist()
+                    min_lon = float(grp["shape_pt_lon"].min())
+                    max_lon = float(grp["shape_pt_lon"].max())
+                    min_lat = float(grp["shape_pt_lat"].min())
+                    max_lat = float(grp["shape_pt_lat"].max())
+                    shape_bbox = [min_lon, min_lat, max_lon, max_lat]
+
+                    hs_line = f"\nHeadsign: {meta['headsign']}" if meta["headsign"] else ""
+                    paths_out.append(
+                        {
+                            "feed": feed_label,
+                            "shape_id_str": sid,
+                            "route_key": meta["route_key"],
+                            "route_name": meta["route_name"],
+                            "color": meta["color"],
+                            "path": coords,
+                            "bbox": shape_bbox,
+                            "tooltip_text": (
+                                f"Feed: {feed_label}\n"
+                                f"Route: {meta['label']}{hs_line}\n"
+                                f"Shape: {sid}"
+                            ),
+                        }
+                    )
+
+                    rkey = meta["route_key"]
+                    if rkey not in routes_map:
+                        routes_map[rkey] = {
+                            "key": rkey,
+                            "short_name": meta["short_name"],
+                            "long_name": meta["long_name"],
+                            "label": meta["label"],
+                            "color": meta["color"],
+                            "bbox": list(shape_bbox),
+                            "shapes": [],
+                        }
+                    else:
+                        rb = routes_map[rkey]["bbox"]
+                        rb[0] = min(rb[0], min_lon)
+                        rb[1] = min(rb[1], min_lat)
+                        rb[2] = max(rb[2], max_lon)
+                        rb[3] = max(rb[3], max_lat)
+
+                    routes_map[rkey]["shapes"].append(
+                        {
+                            "shape_id": sid,
+                            "headsign": meta["headsign"],
+                            "direction": meta["direction"],
+                            "point_count": len(coords),
+                            "bbox": shape_bbox,
+                        }
+                    )
+
+                lats.extend(df_s["shape_pt_lat"].tolist())
+                lons.extend(df_s["shape_pt_lon"].tolist())
+
+    routes_out = list(routes_map.values())
+    for r in routes_out:
+        r["shapes"].sort(key=lambda s: _natural_sort_key(s["shape_id"]))
+    routes_out.sort(
+        key=lambda r: (
+            (1, [])
+            if r["key"] == "__unassigned__"
+            else (0, _natural_sort_key(r["short_name"] or r["label"]))
+        )
+    )
+
+    # 2. Stops -> Points (with optional stop -> shape_ids mapping for client filtering)
+    if show_stops and "stops.txt" in tables_dict:
+        df_st = tables_dict["stops.txt"].copy()
+        if {"stop_lat", "stop_lon", "stop_id"}.issubset(df_st.columns) and not df_st.empty:
+            df_st["_stop_id"] = df_st["stop_id"].map(_clean_str)
+            df_st["stop_lat"] = pd.to_numeric(df_st["stop_lat"], errors="coerce")
+            df_st["stop_lon"] = pd.to_numeric(df_st["stop_lon"], errors="coerce")
+            df_st = df_st[df_st["_stop_id"] != ""].dropna(subset=["stop_lat", "stop_lon"])
+
+            stop_to_shapes: dict[str, list[str]] | None = None
+            if "trips.txt" in tables_dict and "stop_times.txt" in tables_dict:
+                tr = tables_dict["trips.txt"]
+                st_df = tables_dict["stop_times.txt"]
+                if {"shape_id", "trip_id"}.issubset(tr.columns) and {"trip_id", "stop_id"}.issubset(st_df.columns):
+                    tr_map = tr[["trip_id", "shape_id"]].copy()
+                    tr_map["_tid"] = tr_map["trip_id"].map(_clean_str)
+                    tr_map["_sid"] = tr_map["shape_id"].map(_clean_str)
+                    tr_map = tr_map[(tr_map["_tid"] != "") & (tr_map["_sid"] != "")][["_tid", "_sid"]].drop_duplicates()
+
+                    st_map = st_df[["trip_id", "stop_id"]].copy()
+                    st_map["_tid"] = st_map["trip_id"].map(_clean_str)
+                    st_map["_stop_id"] = st_map["stop_id"].map(_clean_str)
+                    st_map = st_map[(st_map["_tid"] != "") & (st_map["_stop_id"] != "")][["_tid", "_stop_id"]].drop_duplicates()
+
+                    if not tr_map.empty and not st_map.empty:
+                        joined = st_map.merge(tr_map, on="_tid", how="inner")[["_stop_id", "_sid"]].drop_duplicates()
+                        stop_to_shapes = joined.groupby("_stop_id")["_sid"].apply(list).to_dict()
+                    else:
+                        stop_to_shapes = {}
+
+            if not df_st.empty:
+                names = (
+                    df_st["stop_name"].map(_clean_str)
+                    if "stop_name" in df_st.columns
+                    else df_st["_stop_id"]
+                )
+                for lon, lat, sid, sname in zip(
+                    df_st["stop_lon"].tolist(),
+                    df_st["stop_lat"].tolist(),
+                    df_st["_stop_id"].tolist(),
+                    names.tolist(),
+                ):
+                    stops_out.append(
+                        {
+                            "pos": [lon, lat],
+                            "s": stop_to_shapes.get(sid, []) if stop_to_shapes is not None else None,
+                            "tooltip_text": f"Feed: {feed_label}\nStop: {sname or sid}\nID: {sid}",
+                        }
+                    )
+                lats.extend(df_st["stop_lat"].tolist())
+                lons.extend(df_st["stop_lon"].tolist())
+
+    return {
+        "feed": feed_label,
+        "gen": feed_gen,
+        "accent": f"rgb({default_rgb[0]},{default_rgb[1]},{default_rgb[2]})",
+        "paths": paths_out,
+        "routes": routes_out,
+        "stops": stops_out,
+        "stop_color": stop_rgba,
+    }, lats, lons
+
+
+def _build_map_payload_bytes(
+    tables_a: dict[str, pd.DataFrame] | None,
+    tables_b: dict[str, pd.DataFrame] | None,
+    map_mode: str | None,
+    overlay_top: str,
+    show_rail_ref: bool,
+    show_stops: bool,
+    feed_gen_a: int,
+    feed_gen_b: int,
+) -> bytes:
+    all_lats: list[float] = []
+    all_lons: list[float] = []
+    data_a = None
+    data_b = None
+
+    if map_mode in ("Feed A", "Overlay Both") and tables_a:
+        data_a, lat_a, lon_a = build_feed_spatial_payload(
+            tables_a,
+            "Feed A",
+            [0, 114, 206],
+            [0, 114, 206, 240],
+            show_stops=show_stops,
+            feed_gen=feed_gen_a,
+        )
+        all_lats.extend(lat_a)
+        all_lons.extend(lon_a)
+
+    if map_mode in ("Feed B", "Overlay Both") and tables_b:
+        data_b, lat_b, lon_b = build_feed_spatial_payload(
+            tables_b,
+            "Feed B",
+            [235, 110, 30],
+            [235, 110, 30, 240],
+            show_stops=show_stops,
+            feed_gen=feed_gen_b,
+        )
+        all_lats.extend(lat_b)
+        all_lons.extend(lon_b)
+
+    if map_mode == "Overlay Both":
+        pair = (data_b, data_a) if overlay_top == "Feed A" else (data_a, data_b)
+        feeds_list = [x for x in pair if x]
+    else:
+        feeds_list = [x for x in (data_a, data_b) if x]
+
+    payload = {
+        "feeds": feeds_list,
+        "rail_geojson": load_metro_reference_geojson() if show_rail_ref else None,
+        "center_lat": float(sum(all_lats) / len(all_lats)) if all_lats else 34.0522,
+        "center_lon": float(sum(all_lons) / len(all_lons)) if all_lons else -118.2437,
+        "zoom": 10,
+    }
+    return json.dumps(payload).encode("utf-8")
+
+
+MAP_HEAD_HTML = """
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/deck.gl@^9.0.0/dist.min.js"></script>
+<script src="/assets/map.js"></script>
+"""
+
+
+class DualMapPanel:
+    def __init__(self, state: AppState):
+        self.state = state
+        self.map_mode: str | None = None
+        self.overlay_top: str = "Feed A"
+        self.show_rail_ref: bool = True
+        self.show_stops: bool = True
+        self._feed_gen_a: int = 0
+        self._feed_gen_b: int = 0
+        self._refresh_seq: int = 0
+
+        with ui.card().classes("w-full app-card p-3 gap-2").props("flat bordered"):
+            with ui.row().classes("w-full items-center justify-between gap-2"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("map", color="primary").classes("text-xl")
+                    ui.label("Network Map").classes("text-base font-semibold")
+                with ui.row().classes("items-center gap-1"):
+                    ui.button(
+                        "Layers",
+                        icon="layers",
+                        on_click=lambda: self._run_js(
+                            "window.toggleGtfsLayerPanel && window.toggleGtfsLayerPanel();"
+                        ),
+                    ).props("flat dense no-caps").tooltip("Show / Hide Route & Shape Layers")
+                    ui.button(
+                        "Recenter",
+                        icon="my_location",
+                        on_click=lambda: self._run_js(
+                            "window.recenterGtfsVisible && window.recenterGtfsVisible();"
+                        ),
+                    ).props("flat dense no-caps").tooltip("Zoom to visible routes")
+
+            self.controls_container = ui.column().classes("w-full gap-2")
+            with self.controls_container:
+                self._render_controls()
+
+            ui.html(
+                """
+                <div id="gtfs-map-shell">
+                    <aside id="gtfs-layer-panel" class="gtfs-lp-collapsed">
+                        <div class="gtfs-lp-top" style="display:none;">
+                            <div class="gtfs-lp-tabs" data-lp-tabs></div>
+                            <div class="gtfs-lp-search-wrap">
+                                <input type="search" class="gtfs-lp-search" placeholder="Search routes, headsigns, shapes..." data-lp-search />
+                            </div>
+                            <div class="gtfs-lp-bulk" data-lp-bulk></div>
+                            <div class="gtfs-lp-solo" data-lp-solo style="display:none;"></div>
+                        </div>
+                        <div class="gtfs-lp-list" data-lp-list>
+                            <div class="gtfs-lp-empty">Upload a GTFS ZIP to toggle routes and shapes.</div>
+                        </div>
+                    </aside>
+                    <div id="gtfs-map-wrap">
+                        <div id="gtfs-map-container" style="position:absolute; inset:0;"></div>
+                        <div id="gtfs-map-hl-badge" style="display:none;"></div>
+                    </div>
+                </div>
+                """,
+                sanitize=False,
+            ).classes("w-full")
+
+    def _run_js(self, code: str):
+        client = self.controls_container.client
+        if not client.is_deleted:
+            client.run_javascript(code)
+
+    def reset_shape_selections(self, prefix: str | None = None):
+        if prefix in (None, "feed_a"):
+            self._feed_gen_a += 1
+        if prefix in (None, "feed_b"):
+            self._feed_gen_b += 1
+
+    def _update_mode_options(self, prefer_overlay: bool = False) -> list[str]:
+        has_a = bool(self.state.feed_a.tables)
+        has_b = bool(self.state.feed_b.tables)
+
+        mode_options = []
+        if has_a:
+            mode_options.append("Feed A")
+        if has_b:
+            mode_options.append("Feed B")
+        if has_a and has_b:
+            mode_options.append("Overlay Both")
+
+        if prefer_overlay and has_a and has_b:
+            self.map_mode = "Overlay Both"
+        elif self.map_mode not in mode_options:
+            self.map_mode = mode_options[-1] if mode_options else None
+        return mode_options
+
+    def rebuild_controls(self, prefer_overlay: bool = False):
+        self._update_mode_options(prefer_overlay=prefer_overlay)
+        self._render_controls.refresh()
+
+    @ui.refreshable_method
+    def _render_controls(self):
+        mode_options = self._update_mode_options()
+
+        with ui.row().classes("w-full items-center gap-4 flex-wrap"):
+            if mode_options:
+                ui.toggle(
+                    mode_options,
+                    value=self.map_mode,
+                    on_change=lambda e: self._on_mode_change(e.value),
+                ).props("dense no-caps unelevated toggle-color=primary")
+            else:
+                ui.label("System Reference. Upload a GTFS ZIP above to overlay routes and stops.").classes(
+                    "text-sm text-slate-500 dark:text-slate-400"
+                )
+
+            ui.checkbox(
+                "Metro System Reference",
+                value=self.show_rail_ref,
+                on_change=lambda e: self._set_toggle("show_rail_ref", e.value),
+            ).props("dense")
+            ui.checkbox(
+                "Show Stops",
+                value=self.show_stops,
+                on_change=lambda e: self._set_toggle("show_stops", e.value),
+            ).props("dense")
+
+            if self.map_mode == "Overlay Both":
+                with ui.row().classes("items-center gap-2 ml-2"):
+                    ui.label("Top Layer:").classes("text-xs font-medium text-slate-500 dark:text-slate-400")
+                    ui.toggle(
+                        ["Feed A", "Feed B"],
+                        value=self.overlay_top,
+                        on_change=lambda e: self._set_toggle("overlay_top", e.value) if e.value else None,
+                    ).props("dense no-caps unelevated toggle-color=primary")
+
+    def _on_mode_change(self, val: str | None):
+        if not val or val == self.map_mode:
+            return
+        self.map_mode = val
+        self._render_controls.refresh()
+        self.refresh_map(recenter=False, clear_highlight=True)
+
+    def _set_toggle(self, attr: str, val):
+        setattr(self, attr, val)
+        self.refresh_map(recenter=False)
+
+    def refresh_map(self, recenter: bool = False, clear_highlight: bool = False):
+        self._refresh_seq += 1
+        seq = self._refresh_seq
+        background_tasks.create(
+            self._do_refresh_map(seq, recenter, clear_highlight),
+            name="gtfs-map-refresh",
+            context=self.controls_container,
+        )
+
+    async def _do_refresh_map(self, seq: int, recenter: bool, clear_highlight: bool):
+        tables_a = dict(self.state.feed_a.tables) if self.state.feed_a.tables else None
+        tables_b = dict(self.state.feed_b.tables) if self.state.feed_b.tables else None
+        payload_bytes = await run.io_bound(
+            _build_map_payload_bytes,
+            tables_a,
+            tables_b,
+            self.map_mode,
+            self.overlay_top,
+            self.show_rail_ref,
+            self.show_stops,
+            self._feed_gen_a,
+            self._feed_gen_b,
+        )
+        if seq != self._refresh_seq:
+            return
+        self.state.map_json_bytes = payload_bytes
+        rec_js = "true" if recenter else "false"
+        clr_js = "true" if clear_highlight else "false"
+        self._run_js(
+            f'window.refreshGtfsMap("{self.state.session_id}", {rec_js}, {clr_js});'
+        )

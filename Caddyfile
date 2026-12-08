@@ -1,0 +1,11 @@
+{$SITE_ADDRESS:161-153-23-69.sslip.io} {
+    encode zstd gzip
+
+    request_body {
+        max_size 110MB
+    }
+
+    reverse_proxy gtfs-studio:8080 {
+        flush_interval -1
+    }
+}

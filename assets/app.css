@@ -1,0 +1,253 @@
+    :root, body.body--light {
+        --app-canvas: #f1f5f9;
+        --app-surface: #ffffff;
+        --app-surface-subtle: #f8fafc;
+        --app-header-bg: rgba(255, 255, 255, 0.88);
+        --app-border: #e2e8f0;
+        --app-border-strong: #cbd5e1;
+        --app-text: #0f172a;
+        --app-muted: #475569;
+
+        --diff-add-bg: rgba(16, 185, 129, 0.16);
+        --diff-add-text: #065f46;
+        --diff-rem-bg: rgba(239, 68, 68, 0.16);
+        --diff-rem-text: #991b1b;
+        --diff-mod-bg: rgba(245, 158, 11, 0.28);
+        --diff-mod-text: #78350f;
+        --diff-ph-bg: rgba(148, 163, 184, 0.12);
+        --diff-ph-text: #64748b;
+
+        --tdiff-header-bg: #f1f5f9;
+        --tdiff-header-text: #475569;
+        --tdiff-next-bg: #e2e8f0;
+        --tdiff-add-bg: rgba(16, 185, 129, 0.18);
+        --tdiff-chg-bg: rgba(245, 158, 11, 0.25);
+        --tdiff-sub-bg: rgba(239, 68, 68, 0.18);
+        --tdiff-hunk-color: #2563eb;
+    }
+
+    body.body--dark {
+        --app-canvas: #0b0f17;
+        --app-surface: #131924;
+        --app-surface-subtle: #192231;
+        --app-header-bg: rgba(19, 25, 36, 0.88);
+        --app-border: #243044;
+        --app-border-strong: #334155;
+        --app-text: #f1f5f9;
+        --app-muted: #94a3b8;
+
+        --diff-add-bg: rgba(16, 185, 129, 0.22);
+        --diff-add-text: #a7f3d0;
+        --diff-rem-bg: rgba(239, 68, 68, 0.22);
+        --diff-rem-text: #fecaca;
+        --diff-mod-bg: rgba(245, 158, 11, 0.30);
+        --diff-mod-text: #fde68a;
+        --diff-ph-bg: rgba(148, 163, 184, 0.08);
+        --diff-ph-text: #64748b;
+
+        --tdiff-header-bg: #192231;
+        --tdiff-header-text: #94a3b8;
+        --tdiff-next-bg: #1e293b;
+        --tdiff-add-bg: rgba(16, 185, 129, 0.22);
+        --tdiff-chg-bg: rgba(245, 158, 11, 0.26);
+        --tdiff-sub-bg: rgba(239, 68, 68, 0.22);
+        --tdiff-hunk-color: #60a5fa;
+    }
+
+    html { font-size: 92%; }
+    body {
+        background-color: var(--app-canvas) !important;
+        color: var(--app-text);
+    }
+
+    .app-header {
+        background: var(--app-header-bg) !important;
+        color: var(--app-text) !important;
+        border-bottom: 1px solid var(--app-border);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+    }
+
+    .app-card {
+        background: var(--app-surface) !important;
+        border: 1px solid var(--app-border) !important;
+        border-radius: 12px !important;
+        box-shadow: none !important;
+    }
+
+    .app-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 9999px;
+        font-weight: 600;
+        line-height: 1.4;
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* Slim Uploader */
+    .app-upload.q-uploader {
+        background: var(--app-surface-subtle) !important;
+        color: var(--app-text) !important;
+        border: 1px dashed var(--app-border-strong) !important;
+        border-radius: 10px !important;
+        box-shadow: none !important;
+        max-height: 112px;
+    }
+    .app-upload .q-uploader__header {
+        background: transparent !important;
+        color: var(--app-text) !important;
+        border-bottom: 1px solid var(--app-border);
+        padding: 4px 10px !important;
+    }
+    .app-upload .q-uploader__list {
+        min-height: 36px !important;
+        padding: 4px 10px !important;
+    }
+
+    /* Splitter Handle */
+    .q-splitter__separator {
+        background-color: var(--app-border) !important;
+        width: 5px !important;
+        border-radius: 9999px;
+        transition: background-color 150ms ease;
+    }
+    .q-splitter__separator:hover {
+        background-color: #2563EB !important;
+    }
+
+    /* Scrollbars */
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--app-border-strong) transparent;
+    }
+
+    /* AG Grid 36.2.0 Light Theme Tokens */
+    body.body--light .nicegui-aggrid,
+    body.body--light .nicegui-aggrid .ag-root-wrapper {
+        --ag-background-color: #ffffff;
+        --ag-data-background-color: #ffffff;
+        --ag-chrome-background-color: #f8fafc;
+        --ag-header-background-color: #f8fafc;
+        --ag-header-text-color: #334155;
+        --ag-foreground-color: #0f172a;
+        --ag-subtle-text-color: #64748b;
+        --ag-border-color: #e2e8f0;
+        --ag-row-border: 1px solid #e2e8f0;
+        --ag-header-row-border: 1px solid #cbd5e1;
+        --ag-odd-row-background-color: #f8fafc;
+        --ag-row-hover-color: rgba(37, 99, 235, 0.06);
+        --ag-selected-row-background-color: rgba(37, 99, 235, 0.14);
+        --ag-input-background-color: #ffffff;
+        --ag-input-text-color: #0f172a;
+        --ag-input-border: 1px solid #cbd5e1;
+        --ag-input-focus-border: 1px solid #2563eb;
+        --ag-accent-color: #2563eb;
+        --ag-wrapper-border: 1px solid #e2e8f0;
+        --ag-wrapper-border-radius: 10px;
+        --ag-font-size: 13px;
+    }
+
+    /* AG Grid 36.2.0 Dark Theme Tokens (including floating filter popups) */
+    body.body--dark,
+    body.body--dark .nicegui-aggrid,
+    body.body--dark .nicegui-aggrid .ag-root-wrapper,
+    body.body--dark .ag-popup {
+        --ag-background-color: #131924;
+        --ag-data-background-color: #131924;
+        --ag-chrome-background-color: #192231;
+        --ag-header-background-color: #192231;
+        --ag-header-text-color: #e2e8f0;
+        --ag-foreground-color: #f1f5f9;
+        --ag-subtle-text-color: #94a3b8;
+        --ag-border-color: #243044;
+        --ag-row-border: 1px solid #243044;
+        --ag-header-row-border: 1px solid #334155;
+        --ag-odd-row-background-color: #161f2e;
+        --ag-row-hover-color: rgba(59, 130, 246, 0.14);
+        --ag-selected-row-background-color: rgba(59, 130, 246, 0.24);
+        --ag-input-background-color: #0b0f17;
+        --ag-input-text-color: #f1f5f9;
+        --ag-input-border: 1px solid #334155;
+        --ag-input-focus-border: 1px solid #60a5fa;
+        --ag-accent-color: #3b82f6;
+        --ag-wrapper-border: 1px solid #243044;
+        --ag-wrapper-border-radius: 10px;
+        --ag-font-size: 13px;
+    }
+
+    /* AG Grid Diff Highlight Classes */
+    .diff-added {
+        background-color: var(--diff-add-bg) !important;
+        color: var(--diff-add-text) !important;
+        font-weight: 600;
+    }
+    .diff-removed {
+        background-color: var(--diff-rem-bg) !important;
+        color: var(--diff-rem-text) !important;
+        font-weight: 600;
+    }
+    .diff-placeholder {
+        background-color: var(--diff-ph-bg) !important;
+        color: var(--diff-ph-text) !important;
+        font-style: italic;
+    }
+    .diff-modified {
+        background-color: var(--diff-mod-bg) !important;
+        color: var(--diff-mod-text) !important;
+        font-weight: 700;
+    }
+
+    /* Text Diff Styles */
+    .gtfs-text-diff-wrap {
+        max-height: var(--text-diff-max-h, calc(100vh - 265px));
+        min-height: 560px;
+        overflow: auto;
+        background: var(--app-surface);
+        color: var(--app-text);
+        border: 1px solid var(--app-border);
+        border-radius: 10px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+    }
+    .gtfs-text-diff-wrap table.diff {
+        width: 100%;
+        border-collapse: collapse;
+        color: var(--app-text);
+    }
+    .gtfs-text-diff-wrap td, .gtfs-text-diff-wrap th {
+        padding: 3px 8px;
+        white-space: pre;
+        border-bottom: 1px solid var(--app-border);
+    }
+    .gtfs-text-diff-wrap th.diff_header,
+    .gtfs-text-diff-wrap td.diff_header {
+        background-color: var(--tdiff-header-bg);
+        color: var(--tdiff-header-text);
+        text-align: right;
+        user-select: none;
+    }
+    .gtfs-text-diff-wrap td.diff_next {
+        background-color: var(--tdiff-next-bg);
+        color: var(--tdiff-header-text);
+    }
+    .gtfs-text-diff-wrap .diff_add { background-color: var(--tdiff-add-bg); }
+    .gtfs-text-diff-wrap .diff_chg { background-color: var(--tdiff-chg-bg); }
+    .gtfs-text-diff-wrap .diff_sub { background-color: var(--tdiff-sub-bg); }
+
+    .gtfs-unified-diff {
+        max-height: var(--text-diff-max-h, calc(100vh - 265px));
+        min-height: 560px;
+        overflow: auto;
+        background: var(--app-surface);
+        color: var(--app-text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        border: 1px solid var(--app-border);
+        border-radius: 10px;
+        padding: 10px;
+    }
+    .gtfs-unified-diff .u-add { background-color: var(--tdiff-add-bg); }
+    .gtfs-unified-diff .u-del { background-color: var(--tdiff-sub-bg); }
+    .gtfs-unified-diff .u-hunk { color: var(--tdiff-hunk-color); font-weight: 600; }
+    .gtfs-unified-diff .u-meta { font-weight: 700; }
