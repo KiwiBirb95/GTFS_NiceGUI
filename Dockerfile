@@ -21,13 +21,14 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY *.py ./
-COPY assets/ ./assets/
-
-RUN curl -fsSL -o "/app/gtfs-validator-${VALIDATOR_VERSION}-cli.jar" \
-    "https://github.com/MobilityData/gtfs-validator/releases/download/v${VALIDATOR_VERSION}/gtfs-validator-${VALIDATOR_VERSION}-cli.jar" && \
-    useradd --create-home --shell /bin/bash appuser && \
+RUN useradd --create-home --shell /bin/bash appuser && \
+    curl -fsSL -o "/app/gtfs-validator-${VALIDATOR_VERSION}-cli.jar" \
+        "https://github.com/MobilityData/gtfs-validator/releases/download/v${VALIDATOR_VERSION}/gtfs-validator-${VALIDATOR_VERSION}-cli.jar" && \
     chown -R appuser:appuser /app
+
+COPY --chown=appuser:appuser *.py ./
+COPY --chown=appuser:appuser LA_Metro_System.geojson ./
+COPY --chown=appuser:appuser assets/ ./assets/
 
 USER appuser
 
