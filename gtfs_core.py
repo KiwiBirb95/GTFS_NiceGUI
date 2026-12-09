@@ -194,7 +194,7 @@ def get_gtfs_service_date_range(tables: dict[str, pd.DataFrame]):
         cal = tables["calendar.txt"]
         for col in ["start_date", "end_date"]:
             if col in cal.columns:
-                for val in cal[col].dropna():
+                for val in pd.unique(cal[col].dropna()):
                     dt = parse_gtfs_date(val)
                     if dt:
                         all_dates.append(dt)
@@ -207,7 +207,7 @@ def get_gtfs_service_date_range(tables: dict[str, pd.DataFrame]):
                 added = cdates[cdates["exception_type"] != "2"]
                 if not added.empty:
                     valid_rows = added
-            for val in valid_rows["date"].dropna():
+            for val in pd.unique(valid_rows["date"].dropna()):
                 dt = parse_gtfs_date(val)
                 if dt:
                     all_dates.append(dt)
@@ -216,7 +216,7 @@ def get_gtfs_service_date_range(tables: dict[str, pd.DataFrame]):
         finfo = tables["feed_info.txt"]
         for col in ["feed_start_date", "feed_end_date"]:
             if col in finfo.columns:
-                for val in finfo[col].dropna():
+                for val in pd.unique(finfo[col].dropna()):
                     dt = parse_gtfs_date(val)
                     if dt:
                         all_dates.append(dt)

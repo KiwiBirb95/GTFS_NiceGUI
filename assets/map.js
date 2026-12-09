@@ -9,6 +9,15 @@ window._gtfsLayerState = {};
 window._gtfsLayerPanelOpen = null;
 window._gtfsActiveSidebarFeed = null;
 window._gtfsHover = null;
+window._gtfsFeedCache = { feed_a: null, feed_b: null };
+window._gtfsRailGeojson = undefined;
+window._gtfsSyncSeq = 0;
+window._gtfsFetchAbort = null;
+window._gtfsDisplayOpts = { show_stops: true, show_rail_ref: true };
+
+window._bumpLayerVis = function(st) {
+    if (st) st.visVersion = (st.visVersion || 0) + 1;
+};
 
 window._syncLayerPanelHoverHighlight = function() {
     const panel = document.getElementById('gtfs-layer-panel');
@@ -70,6 +79,10 @@ window._getLayerState = function(feedName) {
             soloPrev: null,
             expanded: new Set(),
             search: '',
+            visVersion: 0,
+            _cacheKey: null,
+            _visiblePaths: null,
+            _visibleStops: null,
         };
     }
     return window._gtfsLayerState[feedName];
@@ -130,10 +143,16 @@ window._syncLayerStateWithPayload = function(payload) {
             st.soloLabel = '';
             st.soloPrev = null;
             st.expanded = new Set();
+            window._bumpLayerVis(st);
         } else {
+            let changed = false;
             for (const hid of Array.from(st.hidden)) {
-                if (!validIds.has(hid)) st.hidden.delete(hid);
+                if (!validIds.has(hid)) {
+                    st.hidden.delete(hid);
+                    changed = true;
+                }
             }
+            if (changed) window._bumpLayerVis(st);
         }
     }
 
@@ -181,6 +200,7 @@ window._ensureLayerPanelListeners = function(panel) {
             st.soloKey = key;
             st.soloLabel = label;
         }
+        window._bumpLayerVis(st);
         window._renderLayerPanel();
         window._renderGtfsDeckLayers(false);
     };
@@ -218,6 +238,7 @@ window._ensureLayerPanelListeners = function(panel) {
             if (chk.checked) st.hidden.delete(sid);
             else st.hidden.add(sid);
         }
+        window._bumpLayerVis(st);
         window._renderLayerPanel();
         window._renderGtfsDeckLayers(false);
     });
@@ -243,11 +264,13 @@ window._ensureLayerPanelListeners = function(panel) {
         if (action === 'all') {
             st.soloKey = null; st.soloLabel = ''; st.soloPrev = null;
             st.hidden.clear();
+            window._bumpLayerVis(st);
             window._renderLayerPanel();
             window._renderGtfsDeckLayers(false);
         } else if (action === 'none') {
             st.soloKey = null; st.soloLabel = ''; st.soloPrev = null;
             st.hidden = new Set(allIds);
+            window._bumpLayerVis(st);
             window._renderLayerPanel();
             window._renderGtfsDeckLayers(false);
         } else if (action === 'only-matching') {
@@ -258,11 +281,13 @@ window._ensureLayerPanelListeners = function(panel) {
             }
             st.soloKey = null; st.soloLabel = ''; st.soloPrev = null;
             st.hidden = new Set(allIds.filter(id => !keep.has(id)));
+            window._bumpLayerVis(st);
             window._renderLayerPanel();
             window._renderGtfsDeckLayers(false);
         } else if (action === 'restore-solo') {
             if (st.soloPrev !== null) st.hidden = new Set(st.soloPrev);
             st.soloKey = null; st.soloLabel = ''; st.soloPrev = null;
+            window._bumpLayerVis(st);
             window._renderLayerPanel();
             window._renderGtfsDeckLayers(false);
         } else if (action === 'toggle-expand') {
@@ -365,6 +390,7 @@ window._ensureBadgeListeners = function(badge) {
                 }
             }
         }
+        window._bumpLayerVis(st);
         window._gtfsActiveSidebarFeed = feed.feed;
         window._renderLayerPanel();
         window._renderGtfsDeckLayers(false);
@@ -679,31 +705,45 @@ window._renderGtfsDeckLayers = function(recenter) {
         }));
     }
 
+    const showStops = window._gtfsDisplayOpts ? !!window._gtfsDisplayOpts.show_stops : true;
     const feeds = payload.feeds || [];
     for (const f of feeds) {
         const st = window._getLayerState(f.feed);
-        const visiblePaths = (f.paths || []).filter(d => !st.hidden.has(d.shape_id_str));
-        const visibleShapeIds = new Set(visiblePaths.map(d => d.shape_id_str));
+        const cacheKey = f.gen + '|' + (f._ver ?? 0) + '|' + (st.visVersion || 0) + '|' + (showStops ? '1' : '0');
+        let visiblePaths = st._visiblePaths;
+        let visibleStops = st._visibleStops;
 
-        if (visiblePaths.length > 0) {
-            let pathData = visiblePaths;
-            if (hv && hv.feed === f.feed) {
-                pathData = [...visiblePaths].sort((a, b) => {
-                    const aHv = hv.shapeIds.has(a.shape_id_str) ? 1 : 0;
-                    const bHv = hv.shapeIds.has(b.shape_id_str) ? 1 : 0;
-                    return aHv - bHv;
-                });
-            } else if (hl && hl.feed === f.feed) {
-                pathData = [...visiblePaths].sort((a, b) => {
-                    const aHl = a.shape_id_str === hl.shape_id ? 1 : 0;
-                    const bHl = b.shape_id_str === hl.shape_id ? 1 : 0;
-                    return aHl - bHl;
+        if (st._cacheKey !== cacheKey || !visiblePaths || !visibleStops) {
+            visiblePaths = (f.paths || []).filter(d => !st.hidden.has(d.shape_id_str));
+            const visibleShapeIds = new Set(visiblePaths.map(d => d.shape_id_str));
+            if (!showStops) {
+                visibleStops = [];
+            } else {
+                const feedHasShapes = (f.paths || []).length > 0 || (f.routes || []).length > 0;
+                const shapeIdsList = f.shape_ids || [];
+                const visibleIdxSet = new Set();
+                for (let idx = 0; idx < shapeIdsList.length; idx++) {
+                    if (!st.hidden.has(shapeIdsList[idx])) visibleIdxSet.add(idx);
+                }
+                visibleStops = (f.stops || []).filter(d => {
+                    if (!feedHasShapes) return true;
+                    if (d.si !== undefined) {
+                        if (d.si === null) return true;
+                        return d.si.length > 0 && d.si.some(idx => visibleIdxSet.has(idx));
+                    }
+                    if (d.s === null || d.s === undefined) return true;
+                    return d.s.length > 0 && d.s.some(id => visibleShapeIds.has(id));
                 });
             }
+            st._cacheKey = cacheKey;
+            st._visiblePaths = visiblePaths;
+            st._visibleStops = visibleStops;
+        }
 
+        if (visiblePaths.length > 0) {
             layers.push(new deck.PathLayer({
                 id: f.feed + '_paths',
-                data: pathData,
+                data: visiblePaths,
                 getPath: d => d.path,
                 getColor: d => {
                     const rgb = d.color || [0, 114, 206];
@@ -737,14 +777,30 @@ window._renderGtfsDeckLayers = function(recenter) {
                     getWidth: [hlKey, hoverKey]
                 }
             }));
-        }
 
-        const feedHasShapes = (f.paths || []).length > 0 || (f.routes || []).length > 0;
-        const visibleStops = (f.stops || []).filter(d => {
-            if (!feedHasShapes) return true;
-            if (d.s === null || d.s === undefined) return true;
-            return d.s.length > 0 && d.s.some(id => visibleShapeIds.has(id));
-        });
+            let focusPaths = null;
+            if (hv && hv.feed === f.feed && hv.shapeIds) {
+                focusPaths = visiblePaths.filter(d => hv.shapeIds.has(d.shape_id_str));
+            } else if (hl && hl.feed === f.feed && hl.shape_id) {
+                focusPaths = visiblePaths.filter(d => d.shape_id_str === hl.shape_id);
+            }
+            if (focusPaths && focusPaths.length > 0) {
+                layers.push(new deck.PathLayer({
+                    id: f.feed + '_paths_focus',
+                    data: focusPaths,
+                    getPath: d => d.path,
+                    getColor: d => {
+                        const rgb = d.color || [0, 114, 206];
+                        return [rgb[0], rgb[1], rgb[2], 255];
+                    },
+                    getWidth: 6,
+                    widthUnits: 'pixels',
+                    widthMinPixels: 4,
+                    widthMaxPixels: 10,
+                    pickable: false,
+                }));
+            }
+        }
 
         if (visibleStops.length > 0) {
             const stopCol = f.stop_color || [0, 114, 206, 240];
@@ -784,7 +840,10 @@ window._renderGtfsDeckLayers = function(recenter) {
             layers: layers,
             getTooltip: ({ object }) => {
                 if (!object) return null;
-                const txt = object.tooltip_text || (object.properties && object.properties.tooltip_text);
+                let txt = object.tooltip_text || (object.properties && object.properties.tooltip_text);
+                if (!txt && object.id !== undefined) {
+                    txt = 'Feed: ' + (object._feed || '') + '\nStop: ' + (object.n || object.id) + '\nID: ' + object.id;
+                }
                 if (!txt) return null;
                 return {
                     text: txt,
@@ -852,6 +911,9 @@ window._renderGtfsDeckLayers = function(recenter) {
             props.initialViewState = { ...viewState, transitionDuration: 400, _ts: Date.now() };
         }
         window._gtfsDeck.setProps(props);
+        try {
+            window._gtfsDeck.redraw(true);
+        } catch (e) {}
     }
 };
 
@@ -883,6 +945,119 @@ window.resizeGtfsMap = function() {
             window._gtfsDeck?.redraw?.(true);
         } catch (e) {}
     });
+};
+
+window._fetchJsonWithRetry = async function(url, signal, retries = 1) {
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+            const resp = await fetch(url, { signal });
+            if (!resp.ok) {
+                throw new Error('HTTP ' + resp.status);
+            }
+            return await resp.json();
+        } catch (err) {
+            if (err && err.name === 'AbortError') throw err;
+            lastErr = err;
+        }
+    }
+    throw lastErr || new Error('Fetch failed');
+};
+
+window.syncGtfsMap = async function(spec) {
+    const seq = ++window._gtfsSyncSeq;
+    if (window._gtfsFetchAbort) {
+        try { window._gtfsFetchAbort.abort(); } catch (e) {}
+    }
+    const controller = new AbortController();
+    window._gtfsFetchAbort = controller;
+
+    try {
+        window._gtfsDisplayOpts = {
+            show_stops: !!spec.show_stops,
+            show_rail_ref: !!spec.show_rail_ref,
+        };
+
+        const feedsSpec = spec.feeds || {};
+        for (const pfx of ['feed_a', 'feed_b']) {
+            if (!feedsSpec[pfx] || !feedsSpec[pfx].loaded) {
+                window._gtfsFeedCache[pfx] = null;
+            }
+        }
+
+        const tasks = [];
+        for (const pfx of ['feed_a', 'feed_b']) {
+            const fSpec = feedsSpec[pfx];
+            if (!fSpec || !fSpec.active) continue;
+            const cached = window._gtfsFeedCache[pfx];
+            if (!cached || cached.ver !== fSpec.ver) {
+                const url = '/api/gtfs-map/' + spec.session_id + '/' + pfx + '?v=' + fSpec.ver;
+                tasks.push(
+                    window._fetchJsonWithRetry(url, controller.signal, 1).then(feedData => {
+                        if (feedData && feedData.stops) {
+                            for (const s of feedData.stops) {
+                                s._feed = feedData.feed || '';
+                            }
+                        }
+                        if (feedData) feedData._ver = fSpec.ver;
+                        window._gtfsFeedCache[pfx] = { ver: fSpec.ver, data: feedData };
+                    })
+                );
+            }
+        }
+
+        if (spec.show_rail_ref && window._gtfsRailGeojson === undefined) {
+            tasks.push(
+                window._fetchJsonWithRetry('/api/gtfs-map/metro-reference', controller.signal, 1).then(railData => {
+                    window._gtfsRailGeojson = railData || null;
+                })
+            );
+        }
+
+        if (tasks.length > 0) {
+            await Promise.all(tasks);
+        }
+        if (seq !== window._gtfsSyncSeq) return;
+
+        const getFeedObj = (pfx) => {
+            const fSpec = feedsSpec[pfx];
+            const cached = window._gtfsFeedCache[pfx];
+            if (!fSpec || !fSpec.active || !cached || !cached.data) return null;
+            const obj = cached.data;
+            if (obj.feed) {
+                obj.gen = fSpec.gen;
+                obj._ver = fSpec.ver;
+                return obj;
+            }
+            return null;
+        };
+
+        const dataA = getFeedObj('feed_a');
+        const dataB = getFeedObj('feed_b');
+        let feedsList;
+        if (spec.mode === 'Overlay Both') {
+            feedsList = (spec.overlay_top === 'Feed A' ? [dataB, dataA] : [dataA, dataB]).filter(Boolean);
+        } else {
+            feedsList = [dataA, dataB].filter(Boolean);
+        }
+
+        if (spec.clear_highlight) window._gtfsHighlighted = null;
+        window._gtfsHover = null;
+
+        window._gtfsMapPayload = {
+            feeds: feedsList,
+            rail_geojson: spec.show_rail_ref ? (window._gtfsRailGeojson || null) : null,
+            center_lat: spec.center_lat ?? 34.0522,
+            center_lon: spec.center_lon ?? -118.2437,
+            zoom: spec.zoom ?? 10,
+        };
+        window._syncLayerStateWithPayload(window._gtfsMapPayload);
+        window._renderLayerPanel();
+        window._renderGtfsDeckLayers(!!spec.recenter);
+    } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        console.error('Failed to sync GTFS map:', err);
+    }
 };
 
 window.refreshGtfsMap = async function(sessionId, recenter, clearHighlight) {

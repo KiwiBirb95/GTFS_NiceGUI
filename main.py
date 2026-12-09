@@ -7,7 +7,7 @@ import socket
 from diff_component import CrossFeedDiffPanel
 from editor_component import FeedEditorPanel
 from fastapi.responses import HTMLResponse, Response
-from map_component import MAP_HEAD_HTML, DualMapPanel
+from map_component import MAP_HEAD_HTML, DualMapPanel, get_metro_reference_bytes
 from nicegui import app, background_tasks, run, ui
 
 from gtfs_core import (create_gtfs_zip_bytes, get_gtfs_service_date_range,
@@ -16,7 +16,7 @@ from guardrails import (MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, build_health_payload,
                         check_capacity_for_heavy_op, evict_idle_sessions)
 from state import SESSIONS, AppState, read_upload_event, resource_path
 
-SPATIAL_FILES = {"shapes.txt", "stops.txt", "trips.txt", "routes.txt"}
+SPATIAL_FILES = {"shapes.txt", "stops.txt", "trips.txt", "routes.txt", "stop_times.txt"}
 ASSETS_DIR = resource_path("assets")
 
 app.add_static_files("/assets", ASSETS_DIR)
@@ -55,6 +55,29 @@ def _start_guardrail_tasks():
 @app.get("/api/health")
 def api_health():
     return build_health_payload(SESSIONS)
+
+
+@app.get("/api/gtfs-map/metro-reference")
+def api_map_metro_reference():
+    return Response(
+        content=get_metro_reference_bytes(),
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/api/gtfs-map/{session_id}/{prefix}")
+def api_map_feed_data(session_id: str, prefix: str):
+    state = SESSIONS.get(session_id)
+    if not state or prefix not in ("feed_a", "feed_b"):
+        return Response(status_code=404)
+    state.touch()
+    feed = state.get_feed(prefix)
+    return Response(
+        content=feed.map_payload_bytes or b"{}",
+        media_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/gtfs-map/{session_id}")
@@ -384,6 +407,7 @@ def index_page():
                             feed.filename = fname
                             feed.raw_zip_bytes = raw_bytes
                             feed.tables = tables
+                            feed.mark_spatial_dirty()
 
                             render_service_badge(p)
                             map_panel.reset_shape_selections(p)

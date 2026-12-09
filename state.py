@@ -9,6 +9,7 @@ from typing import Any, Callable
 import pandas as pd
 
 MAX_HISTORY = 20
+SPATIAL_TABLES = {"shapes.txt", "stops.txt", "trips.txt", "routes.txt", "stop_times.txt"}
 
 # Global per-tab session registry used by FastAPI HTTP routes (map JSON, ZIP, reports)
 SESSIONS: dict[str, "AppState"] = {}
@@ -54,6 +55,16 @@ class FeedState:
     history: list[dict[str, Any]] = field(default_factory=list)
     history_idx: int = -1
     validation_result: dict[str, Any] | None = None
+    spatial_version: int = 0
+    map_payload_bytes: bytes | None = None
+    map_payload_version: int = -1
+    map_payload_center: tuple[float, float, int] | None = None
+
+    def mark_spatial_dirty(self):
+        self.spatial_version += 1
+        self.map_payload_bytes = None
+        self.map_payload_version = -1
+        self.map_payload_center = None
 
     def clear(self):
         self.filename = None
@@ -62,6 +73,7 @@ class FeedState:
         self.history = []
         self.history_idx = -1
         self.validation_result = None
+        self.mark_spatial_dirty()
 
     @property
     def base_name(self) -> str:
@@ -135,6 +147,8 @@ class AppState:
 
         feed.history_idx = len(feed.history) - 1
         feed.tables[filename] = new_df
+        if filename in SPATIAL_TABLES:
+            feed.mark_spatial_dirty()
         self.touch()
 
         event = "cell_edit" if silent_editor else "table_mutated"
@@ -148,6 +162,8 @@ class AppState:
         entry = feed.history[feed.history_idx]
         feed.tables[entry["filename"]] = entry["prev_df"].copy()
         feed.history_idx -= 1
+        if entry["filename"] in SPATIAL_TABLES:
+            feed.mark_spatial_dirty()
         self.touch()
         self.notify("history_changed", f"{prefix}:{entry['filename']}")
         return entry["filename"]
@@ -159,6 +175,8 @@ class AppState:
         feed.history_idx += 1
         entry = feed.history[feed.history_idx]
         feed.tables[entry["filename"]] = entry["new_df"].copy()
+        if entry["filename"] in SPATIAL_TABLES:
+            feed.mark_spatial_dirty()
         self.touch()
         self.notify("history_changed", f"{prefix}:{entry['filename']}")
         return entry["filename"]
