@@ -88,6 +88,7 @@ class AppState:
         self.feed_a = FeedState(prefix="feed_a", label="Feed A")
         self.feed_b = FeedState(prefix="feed_b", label="Feed B")
         self.map_json_bytes: bytes = b"{}"
+        self.route_diff_bytes: bytes = b"{}"
         self.last_active: float = time.monotonic()
         self._listeners: list[Callable[[str, str | None], None]] = []
 
@@ -101,6 +102,7 @@ class AppState:
         self.feed_a.clear()
         self.feed_b.clear()
         self.map_json_bytes = b"{}"
+        self.route_diff_bytes = b"{}"
 
     def get_feed(self, prefix: str) -> FeedState:
         return self.feed_a if prefix == "feed_a" else self.feed_b

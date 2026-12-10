@@ -10,6 +10,9 @@ window.syncGtfsTheme = function() {
     if (typeof window.setGtfsMapTheme === 'function') {
         window.setGtfsMapTheme(isDark);
     }
+    if (typeof window.setRouteDiffMapTheme === 'function') {
+        window.setRouteDiffMapTheme(isDark);
+    }
 };
 
 (function initGtfsThemeObserver() {

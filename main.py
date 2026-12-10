@@ -4,16 +4,18 @@ import multiprocessing
 import os
 import socket
 
-from diff_component import CrossFeedDiffPanel
-from editor_component import FeedEditorPanel
 from fastapi.responses import HTMLResponse, Response
-from map_component import MAP_HEAD_HTML, DualMapPanel, get_metro_reference_bytes
 from nicegui import app, background_tasks, run, ui
 
+from diff_component import CrossFeedDiffPanel
+from editor_component import FeedEditorPanel
 from gtfs_core import (create_gtfs_zip_bytes, get_gtfs_service_date_range,
                        load_gtfs_tables_from_bytes)
 from guardrails import (MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, build_health_payload,
                         check_capacity_for_heavy_op, evict_idle_sessions)
+from map_component import (MAP_HEAD_HTML, DualMapPanel,
+                           get_metro_reference_bytes)
+from route_diff_component import RouteSpatialDiffPanel
 from state import SESSIONS, AppState, read_upload_event, resource_path
 
 SPATIAL_FILES = {"shapes.txt", "stops.txt", "trips.txt", "routes.txt", "stop_times.txt"}
@@ -35,7 +37,11 @@ app.colors(
 )
 ui.add_css(ASSETS_DIR / "app.css", shared=True)
 ui.add_css(ASSETS_DIR / "map.css", shared=True)
-ui.add_head_html(f'{MAP_HEAD_HTML}\n<script src="/assets/app.js"></script>', shared=True)
+ui.add_css(ASSETS_DIR / "route_diff.css", shared=True)
+ui.add_head_html(
+    f'{MAP_HEAD_HTML}\n<script src="/assets/route_diff_map.js"></script>\n<script src="/assets/app.js"></script>',
+    shared=True,
+)
 
 
 async def _idle_reaper_loop():
@@ -75,6 +81,19 @@ def api_map_feed_data(session_id: str, prefix: str):
     feed = state.get_feed(prefix)
     return Response(
         content=feed.map_payload_bytes or b"{}",
+        media_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/route-diff/{session_id}")
+def api_route_diff_data(session_id: str):
+    state = SESSIONS.get(session_id)
+    if not state:
+        return Response(content=b"{}", media_type="application/json")
+    state.touch()
+    return Response(
+        content=state.route_diff_bytes,
         media_type="application/json",
         headers={"Cache-Control": "no-store"},
     )
@@ -217,6 +236,9 @@ def index_page():
     async def on_workspace_tab_change(e):
         if e.value == "map":
             ui.timer(0.05, lambda: ui.run_javascript("window.resizeGtfsMap && window.resizeGtfsMap();"), once=True)
+        elif e.value == "route_diff":
+            ui.timer(0.04, route_diff_panel.ensure_fresh, once=True)
+            ui.timer(0.08, lambda: ui.run_javascript("window.resizeRouteDiffMap && window.resizeRouteDiffMap();"), once=True)
         elif e.value == "compare":
             ui.timer(0.02, diff_panel.ensure_fresh, once=True)
 
@@ -228,12 +250,15 @@ def index_page():
                 history_badge = ui.badge("0", color="primary").props("floating rounded")
                 history_badge.set_visibility(False)
             ui.icon("directions_transit", color="primary").classes("text-2xl")
-            ui.label("GTFS Studio").classes("text-base font-bold tracking-tight")
+            ui.label("GTFS Workbench").classes("text-base font-bold tracking-tight")
 
         with ui.tabs(value="map", on_change=on_workspace_tab_change).props(
             "dense no-caps indicator-color=primary"
         ).mark("workspace-tabs") as workspace_tabs:
             ui.tab("map", label="Map", icon="map")
+            with ui.tab("route_diff", label="Route Diff", icon="alt_route"):
+                route_diff_ready_badge = ui.badge("", color="positive").props("floating rounded")
+                route_diff_ready_badge.set_visibility(False)
             with ui.tab("compare", label="Compare", icon="compare_arrows"):
                 compare_ready_badge = ui.badge("", color="positive").props("floating rounded")
                 compare_ready_badge.set_visibility(False)
@@ -295,6 +320,7 @@ def index_page():
             loaded = int(has_a) + int(has_b)
             feeds_btn.text = f"Feeds ({loaded}/2)"
             compare_ready_badge.set_visibility(has_a and has_b)
+            route_diff_ready_badge.set_visibility(has_a and has_b)
             tab_editors.label = f"Editors ({loaded})" if loaded else "Editors"
 
         download_btns: dict[str, ui.button] = {}
@@ -370,6 +396,7 @@ def index_page():
                                         map_panel.refresh_map(recenter=True, clear_highlight=True)
                                         diff_panel.invalidate_cache()
                                         diff_panel.rebuild()
+                                        route_diff_panel.invalidate_cache()
                                         rebuild_editors_panel()
                                         refresh_history_drawer()
                                         update_header_indicators()
@@ -415,6 +442,9 @@ def index_page():
                             map_panel.refresh_map(recenter=True, clear_highlight=True)
                             diff_panel.invalidate_cache()
                             diff_panel.rebuild()
+                            route_diff_panel.invalidate_cache()
+                            if workspace_tabs.value == "route_diff":
+                                ui.timer(0.02, route_diff_panel.ensure_fresh, once=True)
                             rebuild_editors_panel()
                             refresh_history_drawer()
                             update_header_indicators()
@@ -524,6 +554,9 @@ def index_page():
             with ui.tab_panel("map").classes("p-0"):
                 map_panel = DualMapPanel(state)
 
+            with ui.tab_panel("route_diff").classes("p-0"):
+                route_diff_panel = RouteSpatialDiffPanel(state, on_open_feeds=open_feeds_bar)
+
             with ui.tab_panel("compare").classes("p-0"):
                 diff_panel = CrossFeedDiffPanel(
                     state,
@@ -545,18 +578,27 @@ def index_page():
             render_service_badge(pfx)
             if fname in SPATIAL_FILES:
                 map_panel.refresh_map(recenter=False)
+                route_diff_panel.invalidate_cache()
+                if workspace_tabs.value == "route_diff":
+                    ui.timer(0.02, lambda: route_diff_panel.ensure_fresh(recenter=False), once=True)
             diff_panel.invalidate_cache()
             diff_panel.rebuild()
         elif event_type == "table_mutated" and pfx:
             render_service_badge(pfx)
             if fname in SPATIAL_FILES:
                 map_panel.refresh_map(recenter=False)
+                route_diff_panel.invalidate_cache()
+                if workspace_tabs.value == "route_diff":
+                    ui.timer(0.02, lambda: route_diff_panel.ensure_fresh(recenter=False), once=True)
             diff_panel.invalidate_cache()
         elif event_type == "cell_edit" and pfx:
             if fname in {"calendar.txt", "calendar_dates.txt", "feed_info.txt"}:
                 render_service_badge(pfx)
             if fname in SPATIAL_FILES:
                 map_panel.refresh_map(recenter=False)
+                route_diff_panel.invalidate_cache()
+                if workspace_tabs.value == "route_diff":
+                    ui.timer(0.02, lambda: route_diff_panel.ensure_fresh(recenter=False), once=True)
             diff_panel.invalidate_cache()
 
     state.subscribe(on_state_event)
@@ -586,7 +628,7 @@ if __name__ in {"__main__", "__mp_main__"}:
     show_raw = os.environ.get("SHOW_BROWSER", "").strip().lower()
     run_show = True if not show_raw else show_raw in {"1", "true", "yes"}
     ui.run(
-        title="GTFS Studio",
+        title="GTFS Workbench",
         host=run_host,
         port=run_port,
         reload=False,
