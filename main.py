@@ -16,7 +16,9 @@ from guardrails import (MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, build_health_payload,
 from map_component import (MAP_HEAD_HTML, DualMapPanel,
                            get_metro_reference_bytes)
 from route_diff_component import RouteSpatialDiffPanel
-from state import SESSIONS, AppState, read_upload_event, resource_path
+from schedule_component import (SchedulePanel, get_schedule_calendar_json,
+                                get_schedule_day_json)
+from state import SESSIONS, SCHEDULE_TABLES, AppState, read_upload_event, resource_path
 
 SPATIAL_FILES = {"shapes.txt", "stops.txt", "trips.txt", "routes.txt", "stop_times.txt"}
 ASSETS_DIR = resource_path("assets")
@@ -38,8 +40,9 @@ app.colors(
 ui.add_css(ASSETS_DIR / "app.css", shared=True)
 ui.add_css(ASSETS_DIR / "map.css", shared=True)
 ui.add_css(ASSETS_DIR / "route_diff.css", shared=True)
+ui.add_css(ASSETS_DIR / "schedule.css", shared=True)
 ui.add_head_html(
-    f'{MAP_HEAD_HTML}\n<script src="/assets/route_diff_map.js"></script>\n<script src="/assets/app.js"></script>',
+    f'{MAP_HEAD_HTML}\n<script src="/assets/route_diff_map.js"></script>\n<script src="/assets/schedule.js"></script>\n<script src="/assets/app.js"></script>',
     shared=True,
 )
 
@@ -94,6 +97,34 @@ def api_route_diff_data(session_id: str):
     state.touch()
     return Response(
         content=state.route_diff_bytes,
+        media_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/schedule/{session_id}/{prefix}/calendar")
+def api_schedule_calendar(session_id: str, prefix: str):
+    state = SESSIONS.get(session_id)
+    if not state or prefix not in ("feed_a", "feed_b"):
+        return Response(status_code=404)
+    state.touch()
+    feed = state.get_feed(prefix)
+    return Response(
+        content=get_schedule_calendar_json(feed),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/schedule/{session_id}/{prefix}/day")
+def api_schedule_day(session_id: str, prefix: str, date: str = "", routes: str = ""):
+    state = SESSIONS.get(session_id)
+    if not state or prefix not in ("feed_a", "feed_b"):
+        return Response(status_code=404)
+    state.touch()
+    feed = state.get_feed(prefix)
+    return Response(
+        content=get_schedule_day_json(feed, date, routes),
         media_type="application/json",
         headers={"Cache-Control": "no-store"},
     )
@@ -239,6 +270,8 @@ def index_page():
         elif e.value == "route_diff":
             ui.timer(0.04, route_diff_panel.ensure_fresh, once=True)
             ui.timer(0.08, lambda: ui.run_javascript("window.resizeRouteDiffMap && window.resizeRouteDiffMap();"), once=True)
+        elif e.value == "schedule":
+            ui.timer(0.03, schedule_panel.ensure_fresh, once=True)
         elif e.value == "compare":
             ui.timer(0.02, diff_panel.ensure_fresh, once=True)
 
@@ -259,6 +292,7 @@ def index_page():
             with ui.tab("route_diff", label="Route Diff", icon="alt_route"):
                 route_diff_ready_badge = ui.badge("", color="positive").props("floating rounded")
                 route_diff_ready_badge.set_visibility(False)
+            ui.tab("schedule", label="Schedule", icon="calendar_month")
             with ui.tab("compare", label="Compare", icon="compare_arrows"):
                 compare_ready_badge = ui.badge("", color="positive").props("floating rounded")
                 compare_ready_badge.set_visibility(False)
@@ -397,6 +431,9 @@ def index_page():
                                         diff_panel.invalidate_cache()
                                         diff_panel.rebuild()
                                         route_diff_panel.invalidate_cache()
+                                        schedule_panel.invalidate_cache(p)
+                                        if workspace_tabs.value == "schedule":
+                                            ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
                                         rebuild_editors_panel()
                                         refresh_history_drawer()
                                         update_header_indicators()
@@ -445,6 +482,9 @@ def index_page():
                             route_diff_panel.invalidate_cache()
                             if workspace_tabs.value == "route_diff":
                                 ui.timer(0.02, route_diff_panel.ensure_fresh, once=True)
+                            schedule_panel.invalidate_cache(p)
+                            if workspace_tabs.value == "schedule":
+                                ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
                             rebuild_editors_panel()
                             refresh_history_drawer()
                             update_header_indicators()
@@ -557,6 +597,9 @@ def index_page():
             with ui.tab_panel("route_diff").classes("p-0"):
                 route_diff_panel = RouteSpatialDiffPanel(state, on_open_feeds=open_feeds_bar)
 
+            with ui.tab_panel("schedule").classes("p-0"):
+                schedule_panel = SchedulePanel(state, on_open_feeds=open_feeds_bar)
+
             with ui.tab_panel("compare").classes("p-0"):
                 diff_panel = CrossFeedDiffPanel(
                     state,
@@ -581,6 +624,10 @@ def index_page():
                 route_diff_panel.invalidate_cache()
                 if workspace_tabs.value == "route_diff":
                     ui.timer(0.02, lambda: route_diff_panel.ensure_fresh(recenter=False), once=True)
+            if fname in SCHEDULE_TABLES:
+                schedule_panel.invalidate_cache(pfx)
+                if workspace_tabs.value == "schedule":
+                    ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
             diff_panel.invalidate_cache()
             diff_panel.rebuild()
         elif event_type == "table_mutated" and pfx:
@@ -590,6 +637,10 @@ def index_page():
                 route_diff_panel.invalidate_cache()
                 if workspace_tabs.value == "route_diff":
                     ui.timer(0.02, lambda: route_diff_panel.ensure_fresh(recenter=False), once=True)
+            if fname in SCHEDULE_TABLES:
+                schedule_panel.invalidate_cache(pfx)
+                if workspace_tabs.value == "schedule":
+                    ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
             diff_panel.invalidate_cache()
         elif event_type == "cell_edit" and pfx:
             if fname in {"calendar.txt", "calendar_dates.txt", "feed_info.txt"}:
@@ -599,6 +650,10 @@ def index_page():
                 route_diff_panel.invalidate_cache()
                 if workspace_tabs.value == "route_diff":
                     ui.timer(0.02, lambda: route_diff_panel.ensure_fresh(recenter=False), once=True)
+            if fname in SCHEDULE_TABLES:
+                schedule_panel.invalidate_cache(pfx)
+                if workspace_tabs.value == "schedule":
+                    ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
             diff_panel.invalidate_cache()
 
     state.subscribe(on_state_event)

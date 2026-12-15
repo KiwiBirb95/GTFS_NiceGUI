@@ -1,0 +1,799 @@
+:root, body.body--light {
+    --sched-lvl-0-bg: #f1f5f9;
+    --sched-lvl-0-text: #94a3b8;
+    --sched-lvl-0-border: #e2e8f0;
+
+    --sched-lvl-1-bg: #cbd5e1;
+    --sched-lvl-1-text: #1e293b;
+    --sched-lvl-1-border: #94a3b8;
+
+    --sched-lvl-2-bg: #60a5fa;
+    --sched-lvl-2-text: #0f172a;
+    --sched-lvl-2-border: #3b82f6;
+
+    --sched-lvl-3-bg: #14b8a6;
+    --sched-lvl-3-text: #042f2e;
+    --sched-lvl-3-border: #0d9488;
+
+    --sched-lvl-4-bg: #818cf8;
+    --sched-lvl-4-text: #1e1b4b;
+    --sched-lvl-4-border: #6366f1;
+
+    --sched-lvl-5-bg: #fb7185;
+    --sched-lvl-5-text: #4c0519;
+    --sched-lvl-5-border: #f43f5e;
+}
+
+body.body--dark {
+    --sched-lvl-0-bg: #192231;
+    --sched-lvl-0-text: #64748b;
+    --sched-lvl-0-border: #243044;
+
+    --sched-lvl-1-bg: #334155;
+    --sched-lvl-1-text: #cbd5e1;
+    --sched-lvl-1-border: #475569;
+
+    --sched-lvl-2-bg: rgba(59, 130, 246, 0.42);
+    --sched-lvl-2-text: #dbeafe;
+    --sched-lvl-2-border: rgba(96, 165, 250, 0.65);
+
+    --sched-lvl-3-bg: rgba(20, 184, 166, 0.38);
+    --sched-lvl-3-text: #ccfbf1;
+    --sched-lvl-3-border: rgba(45, 212, 191, 0.60);
+
+    --sched-lvl-4-bg: rgba(99, 102, 241, 0.42);
+    --sched-lvl-4-text: #e0e7ff;
+    --sched-lvl-4-border: rgba(129, 140, 248, 0.65);
+
+    --sched-lvl-5-bg: rgba(244, 63, 94, 0.42);
+    --sched-lvl-5-text: #ffe4e6;
+    --sched-lvl-5-border: rgba(251, 113, 133, 0.65);
+}
+
+.sched-root {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    color: var(--app-text);
+    font-size: 13px;
+}
+
+.sched-loading,
+.sched-empty-state {
+    padding: 36px 16px;
+    text-align: center;
+    color: var(--app-muted);
+    border: 1px dashed var(--app-border);
+    border-radius: 10px;
+    background: var(--app-surface-subtle);
+}
+
+/* Top Toolbar */
+.sched-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--app-border);
+    border-radius: 10px;
+    background: var(--app-surface-subtle);
+}
+
+.sched-nav-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sched-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface);
+    color: var(--app-text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease;
+}
+
+.sched-btn:hover:not(:disabled) {
+    border-color: #2563EB;
+    color: #2563EB;
+}
+
+.sched-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.sched-btn.active {
+    background: #2563EB;
+    border-color: #2563EB;
+    color: #ffffff;
+}
+
+.sched-view-tabs {
+    display: inline-flex;
+    border: 1px solid var(--app-border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--app-surface);
+}
+
+.sched-view-tab {
+    padding: 4px 11px;
+    border: none;
+    border-right: 1px solid var(--app-border);
+    background: transparent;
+    color: var(--app-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.sched-view-tab:last-child {
+    border-right: none;
+}
+
+.sched-view-tab.active {
+    background: #2563EB;
+    color: #ffffff;
+}
+
+.sched-title-pill {
+    font-size: 14px;
+    font-weight: 700;
+    padding: 2px 8px;
+    font-variant-numeric: tabular-nums;
+}
+
+.sched-summary-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sched-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+/* QA Banner */
+.sched-qa-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    background: rgba(245, 158, 11, 0.08);
+}
+
+.sched-qa-banner.clean {
+    border-color: rgba(16, 185, 129, 0.30);
+    background: rgba(16, 185, 129, 0.08);
+}
+
+.sched-qa-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.sched-qa-title {
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.sched-qa-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+}
+
+.sched-qa-chip {
+    padding: 2px 8px;
+    border-radius: 9999px;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface);
+    color: var(--app-text);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+}
+
+.sched-qa-chip:hover {
+    border-color: #2563EB;
+    color: #2563EB;
+}
+
+.sched-qa-chip.warn {
+    border-color: rgba(239, 68, 68, 0.40);
+    color: #b91c1c;
+}
+
+.body--dark .sched-qa-chip.warn {
+    color: #fca5a5;
+}
+
+.sched-qa-chip.spike {
+    border-color: rgba(245, 158, 11, 0.45);
+    color: #b45309;
+}
+
+.body--dark .sched-qa-chip.spike {
+    color: #fcd34d;
+}
+
+/* Level classes */
+.sched-lvl-0 { background: var(--sched-lvl-0-bg); color: var(--sched-lvl-0-text); border-color: var(--sched-lvl-0-border); }
+.sched-lvl-1 { background: var(--sched-lvl-1-bg); color: var(--sched-lvl-1-text); border-color: var(--sched-lvl-1-border); }
+.sched-lvl-2 { background: var(--sched-lvl-2-bg); color: var(--sched-lvl-2-text); border-color: var(--sched-lvl-2-border); }
+.sched-lvl-3 { background: var(--sched-lvl-3-bg); color: var(--sched-lvl-3-text); border-color: var(--sched-lvl-3-border); }
+.sched-lvl-4 { background: var(--sched-lvl-4-bg); color: var(--sched-lvl-4-text); border-color: var(--sched-lvl-4-border); }
+.sched-lvl-5 { background: var(--sched-lvl-5-bg); color: var(--sched-lvl-5-text); border-color: var(--sched-lvl-5-border); }
+
+/* Year Overview Grid */
+.sched-year-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 12px;
+}
+
+.sched-mini-month {
+    border: 1px solid var(--app-border);
+    border-radius: 10px;
+    padding: 10px;
+    background: var(--app-surface);
+    cursor: pointer;
+    transition: border-color 120ms ease, transform 120ms ease;
+}
+
+.sched-mini-month:hover {
+    border-color: #2563EB;
+}
+
+.sched-mini-month-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
+
+.sched-mini-month-name {
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.sched-mini-month-meta {
+    font-size: 11px;
+    color: var(--app-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.sched-mini-dow-row,
+.sched-mini-days-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 3px;
+}
+
+.sched-mini-dow {
+    text-align: center;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--app-muted);
+    padding-bottom: 2px;
+}
+
+.sched-mini-cell {
+    position: relative;
+    height: 24px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.sched-mini-cell.out-range {
+    background: transparent;
+    color: var(--app-muted);
+    opacity: 0.35;
+}
+
+.sched-mini-cell.in-range:hover {
+    outline: 2px solid #2563EB;
+    z-index: 2;
+}
+
+.sched-mini-cell.is-cov-start {
+    box-shadow: inset 0 0 0 2px #f59e0b;
+}
+
+.sched-mini-cell.is-cov-end {
+    box-shadow: inset 0 0 0 2px #ef4444;
+}
+
+.sched-mini-cell.is-today {
+    outline: 2px solid #1d4ed8;
+}
+
+/* Exception corner dot/triangle */
+.sched-exc-mark {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+}
+
+.sched-exc-mark.added { background: #16a34a; }
+.sched-exc-mark.removed { background: #ef4444; }
+.sched-exc-mark.mixed { background: linear-gradient(135deg, #16a34a 50%, #ef4444 50%); }
+
+/* Month Calendar Grid */
+.sched-month-dow-hdr {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.sched-month-dow-hdr > div {
+    text-align: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--app-muted);
+    letter-spacing: 0.04em;
+}
+
+.sched-month-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.sched-day-card {
+    position: relative;
+    min-height: 92px;
+    border-radius: 10px;
+    border: 1px solid var(--app-border);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: pointer;
+    transition: transform 100ms ease, box-shadow 120ms ease;
+}
+
+.sched-day-card.out-month {
+    opacity: 0.28;
+    background: var(--app-surface-subtle);
+    cursor: default;
+}
+
+.sched-day-card.out-range {
+    opacity: 0.45;
+    background: var(--app-surface-subtle);
+    cursor: default;
+}
+
+.sched-day-card.in-range:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+    outline: 2px solid #2563EB;
+}
+
+.sched-day-card.is-cov-start {
+    box-shadow: inset 0 0 0 2px #f59e0b;
+}
+
+.sched-day-card.is-cov-end {
+    box-shadow: inset 0 0 0 2px #ef4444;
+}
+
+.sched-day-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+}
+
+.sched-day-num {
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.sched-day-num.today-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 9999px;
+    background: #2563EB;
+    color: #ffffff;
+}
+
+.sched-day-exc-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.85);
+    color: #0f172a;
+}
+
+.body--dark .sched-day-exc-pill {
+    background: rgba(15, 23, 42, 0.78);
+    color: #f8fafc;
+}
+
+.sched-day-bottom {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.sched-day-trips {
+    font-size: 13.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.sched-day-routes-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    opacity: 0.9;
+    font-variant-numeric: tabular-nums;
+}
+
+.sched-delta-pill {
+    padding: 0 5px;
+    border-radius: 9999px;
+    font-size: 10px;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.78);
+    color: #991b1b;
+}
+
+.sched-delta-pill.pos {
+    color: #065f46;
+}
+
+/* Legend Bar */
+.sched-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface-subtle);
+    font-size: 11.5px;
+    color: var(--app-muted);
+}
+
+.sched-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.sched-legend-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid var(--app-border-strong);
+}
+
+/* Route Picker Bar (Day View) */
+.sched-route-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--app-border);
+    border-radius: 10px;
+    background: var(--app-surface-subtle);
+}
+
+.sched-route-picker-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.sched-route-search {
+    width: 220px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface);
+    color: var(--app-text);
+    font-size: 12px;
+    outline: none;
+}
+
+.sched-route-search:focus {
+    border-color: #2563EB;
+}
+
+.sched-route-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-height: 110px;
+    overflow-y: auto;
+    padding-top: 2px;
+}
+
+.sched-route-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 9999px;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface);
+    color: var(--app-text);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.sched-route-chip.selected {
+    border-color: #2563EB;
+    background: rgba(37, 99, 235, 0.14);
+}
+
+.sched-route-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+}
+
+/* Gantt Timeline */
+.sched-gantt-outer {
+    border: 1px solid var(--app-border);
+    border-radius: 10px;
+    background: var(--app-surface);
+    overflow: auto;
+    max-height: calc(100vh - 330px);
+    min-height: 340px;
+    position: relative;
+}
+
+.sched-gantt-inner {
+    position: relative;
+    min-width: 100%;
+}
+
+.sched-gantt-header {
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    display: flex;
+    background: var(--app-surface-subtle);
+    border-bottom: 1px solid var(--app-border);
+}
+
+.sched-gantt-corner {
+    position: sticky;
+    left: 0;
+    z-index: 7;
+    width: 230px;
+    min-width: 230px;
+    flex-shrink: 0;
+    padding: 7px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--app-muted);
+    background: var(--app-surface-subtle);
+    border-right: 1px solid var(--app-border);
+    display: flex;
+    justify-content: space-between;
+}
+
+.sched-gantt-axis {
+    position: relative;
+    flex: 1;
+    height: 30px;
+}
+
+.sched-hour-tick {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-left: 1px solid var(--app-border);
+    padding-left: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--app-muted);
+    line-height: 28px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.sched-route-block {
+    border-bottom: 1px solid var(--app-border);
+}
+
+.sched-subgroup-row {
+    display: flex;
+    border-top: 1px dashed var(--app-border);
+}
+
+.sched-subgroup-row.first-sub {
+    border-top: none;
+}
+
+.sched-row-label {
+    position: sticky;
+    left: 0;
+    z-index: 4;
+    width: 230px;
+    min-width: 230px;
+    flex-shrink: 0;
+    padding: 6px 10px;
+    background: var(--app-surface);
+    border-right: 1px solid var(--app-border);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+}
+
+.sched-row-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.sched-row-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sched-row-sub {
+    font-size: 11px;
+    color: var(--app-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.sched-count-pill {
+    padding: 1px 6px;
+    border-radius: 9999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface-subtle);
+    color: var(--app-text);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+
+.sched-row-track {
+    position: relative;
+    flex: 1;
+    background-image: repeating-linear-gradient(
+        to right,
+        transparent,
+        transparent calc(100% / var(--sched-hours, 24) - 1px),
+        var(--app-border) calc(100% / var(--sched-hours, 24))
+    );
+}
+
+.sched-trip-bar {
+    position: absolute;
+    height: 18px;
+    border-radius: 5px;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 18px;
+    padding: 0 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+    transition: filter 100ms ease, transform 100ms ease;
+    user-select: none;
+}
+
+.sched-trip-bar:hover {
+    filter: brightness(1.1);
+    z-index: 5;
+    outline: 2px solid #ffffff;
+}
+
+/* Floating Popover / Tooltip */
+#gtfs-schedule-popover {
+    position: fixed;
+    z-index: 9999;
+    pointer-events: none;
+    display: none;
+    min-width: 215px;
+    max-width: 280px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--app-surface);
+    color: var(--app-text);
+    border: 1px solid var(--app-border-strong);
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.22);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.sched-pop-title {
+    font-weight: 700;
+    font-size: 12.5px;
+    margin-bottom: 4px;
+}
+
+.sched-pop-grid {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 10px;
+    font-variant-numeric: tabular-nums;
+}
+
+.sched-pop-muted {
+    color: var(--app-muted);
+}
+
+.sched-pop-hint {
+    margin-top: 6px;
+    padding-top: 5px;
+    border-top: 1px solid var(--app-border);
+    font-size: 11px;
+    color: var(--app-muted);
+}

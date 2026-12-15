@@ -486,6 +486,7 @@ class DualMapPanel:
         self.overlay_top: str = "Feed A"
         self.show_rail_ref: bool = False
         self.show_stops: bool = False
+        self.use_route_colors: bool = True
         self._feed_gen_a: int = 0
         self._feed_gen_b: int = 0
         self._refresh_seq: int = 0
@@ -594,15 +595,20 @@ class DualMapPanel:
                     "text-sm text-slate-500 dark:text-slate-400"
                 )
 
-            ui.checkbox(
+            ui.switch(
                 "Metro System Reference",
                 value=self.show_rail_ref,
                 on_change=lambda e: self._set_toggle("show_rail_ref", e.value),
             ).props("dense")
-            ui.checkbox(
+            ui.switch(
                 "Show Stops",
                 value=self.show_stops,
                 on_change=lambda e: self._set_toggle("show_stops", e.value),
+            ).props("dense")
+            ui.switch(
+                "Route Colors",
+                value=self.use_route_colors,
+                on_change=lambda e: self._set_toggle("use_route_colors", e.value),
             ).props("dense")
 
             if self.map_mode == "Overlay Both":
@@ -708,6 +714,7 @@ class DualMapPanel:
                 "overlay_top": self.overlay_top,
                 "show_stops": bool(self.show_stops),
                 "show_rail_ref": bool(self.show_rail_ref),
+                "use_route_colors": bool(self.use_route_colors),
                 "recenter": bool(recenter),
                 "clear_highlight": bool(clear_highlight),
                 "center_lat": (total_lat / total_pts) if total_pts > 0 else 34.0522,

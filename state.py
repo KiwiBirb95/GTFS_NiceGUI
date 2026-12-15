@@ -10,6 +10,15 @@ import pandas as pd
 
 MAX_HISTORY = 20
 SPATIAL_TABLES = {"shapes.txt", "stops.txt", "trips.txt", "routes.txt", "stop_times.txt"}
+SCHEDULE_TABLES = {
+    "calendar.txt",
+    "calendar_dates.txt",
+    "trips.txt",
+    "routes.txt",
+    "stop_times.txt",
+    "frequencies.txt",
+    "feed_info.txt",
+}
 
 # Global per-tab session registry used by FastAPI HTTP routes (map JSON, ZIP, reports)
 SESSIONS: dict[str, "AppState"] = {}
@@ -59,12 +68,24 @@ class FeedState:
     map_payload_bytes: bytes | None = None
     map_payload_version: int = -1
     map_payload_center: tuple[float, float, int] | None = None
+    schedule_version: int = 0
+    schedule_calendar_cache: dict[str, Any] | None = None
+    schedule_calendar_version: int = -1
+    schedule_trip_spans_cache: pd.DataFrame | None = None
+    schedule_trip_spans_version: int = -1
 
     def mark_spatial_dirty(self):
         self.spatial_version += 1
         self.map_payload_bytes = None
         self.map_payload_version = -1
         self.map_payload_center = None
+
+    def mark_schedule_dirty(self):
+        self.schedule_version += 1
+        self.schedule_calendar_cache = None
+        self.schedule_calendar_version = -1
+        self.schedule_trip_spans_cache = None
+        self.schedule_trip_spans_version = -1
 
     def clear(self):
         self.filename = None
@@ -74,6 +95,7 @@ class FeedState:
         self.history_idx = -1
         self.validation_result = None
         self.mark_spatial_dirty()
+        self.mark_schedule_dirty()
 
     @property
     def base_name(self) -> str:
@@ -151,6 +173,8 @@ class AppState:
         feed.tables[filename] = new_df
         if filename in SPATIAL_TABLES:
             feed.mark_spatial_dirty()
+        if filename in SCHEDULE_TABLES:
+            feed.mark_schedule_dirty()
         self.touch()
 
         event = "cell_edit" if silent_editor else "table_mutated"
@@ -166,6 +190,8 @@ class AppState:
         feed.history_idx -= 1
         if entry["filename"] in SPATIAL_TABLES:
             feed.mark_spatial_dirty()
+        if entry["filename"] in SCHEDULE_TABLES:
+            feed.mark_schedule_dirty()
         self.touch()
         self.notify("history_changed", f"{prefix}:{entry['filename']}")
         return entry["filename"]
@@ -179,6 +205,8 @@ class AppState:
         feed.tables[entry["filename"]] = entry["new_df"].copy()
         if entry["filename"] in SPATIAL_TABLES:
             feed.mark_spatial_dirty()
+        if entry["filename"] in SCHEDULE_TABLES:
+            feed.mark_schedule_dirty()
         self.touch()
         self.notify("history_changed", f"{prefix}:{entry['filename']}")
         return entry["filename"]

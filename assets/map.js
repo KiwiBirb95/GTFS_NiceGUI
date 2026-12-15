@@ -13,10 +13,81 @@ window._gtfsFeedCache = { feed_a: null, feed_b: null };
 window._gtfsRailGeojson = undefined;
 window._gtfsSyncSeq = 0;
 window._gtfsFetchAbort = null;
-window._gtfsDisplayOpts = { show_stops: true, show_rail_ref: true };
+window._gtfsDisplayOpts = { show_stops: false, show_rail_ref: false, use_route_colors: true };
 
 window._bumpLayerVis = function(st) {
     if (st) st.visVersion = (st.visVersion || 0) + 1;
+};
+
+window._getFeedFallbackRgb = function(feed) {
+    if (feed && feed.stop_color && feed.stop_color.length >= 3) {
+        return feed.stop_color.slice(0, 3);
+    }
+    return (feed && feed.feed === 'Feed B') ? [235, 110, 30] : [0, 114, 206];
+};
+
+window._buildClusteredEndpoints = function(endpointPaths, feedName) {
+    const rawPts = [];
+    for (const d of (endpointPaths || [])) {
+        if (!d.path || d.path.length < 2) continue;
+        rawPts.push({ pos: d.path[0], kind: 'start', route: d.route_name, shape: d.shape_id_str });
+        rawPts.push({ pos: d.path[d.path.length - 1], kind: 'end', route: d.route_name, shape: d.shape_id_str });
+    }
+    const threshSq = 0.0012 * 0.0012;
+    const clusters = [];
+    for (const pt of rawPts) {
+        let hit = null;
+        for (const cl of clusters) {
+            const dx = pt.pos[0] - cl.lon;
+            const dy = pt.pos[1] - cl.lat;
+            if ((dx * dx + dy * dy) <= threshSq) {
+                hit = cl;
+                break;
+            }
+        }
+        if (hit) {
+            hit.sumLon += pt.pos[0];
+            hit.sumLat += pt.pos[1];
+            hit.count += 1;
+            hit.lon = hit.sumLon / hit.count;
+            hit.lat = hit.sumLat / hit.count;
+            if (pt.kind === 'start') hit.starts.push(pt.shape);
+            else hit.ends.push(pt.shape);
+        } else {
+            clusters.push({
+                sumLon: pt.pos[0],
+                sumLat: pt.pos[1],
+                count: 1,
+                lon: pt.pos[0],
+                lat: pt.pos[1],
+                route: pt.route,
+                starts: pt.kind === 'start' ? [pt.shape] : [],
+                ends: pt.kind === 'end' ? [pt.shape] : [],
+            });
+        }
+    }
+    return clusters.map(cl => {
+        const hasS = cl.starts.length > 0;
+        const hasE = cl.ends.length > 0;
+        const kind = (hasS && hasE) ? 'both' : (hasS ? 'start' : 'end');
+        const glyph = kind === 'both' ? 'S/E' : (hasS ? 'S' : 'E');
+        const color = kind === 'both' ? [99, 102, 241, 255] : (hasS ? [16, 185, 129, 255] : [239, 68, 68, 255]);
+        const title = kind === 'both' ? 'Start & End Terminal' : (hasS ? 'Start Point' : 'End Point');
+        const detail = [];
+        if (hasS) detail.push('Starts: ' + cl.starts.slice(0, 3).join(', ') + (cl.starts.length > 3 ? '…' : ''));
+        if (hasE) detail.push('Ends: ' + cl.ends.slice(0, 3).join(', ') + (cl.ends.length > 3 ? '…' : ''));
+        return {
+            pos: [cl.lon, cl.lat],
+            kind,
+            glyph,
+            color,
+            tooltip_text:
+                title + '\nFeed: ' + feedName +
+                '\nRoute: ' + cl.route +
+                '\n' + detail.join('\n') +
+                '\nCoord: ' + cl.lat.toFixed(5) + ', ' + cl.lon.toFixed(5),
+        };
+    });
 };
 
 window._syncLayerPanelHoverHighlight = function() {
@@ -488,6 +559,8 @@ window._renderLayerPanel = function() {
     const zoomIconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>';
 
     const hl = window._gtfsHighlighted;
+    const useRouteColors = window._gtfsDisplayOpts ? window._gtfsDisplayOpts.use_route_colors !== false : true;
+    const feedRgb = window._getFeedFallbackRgb(activeFeed);
     const htmlParts = [];
     const indeterminateKeys = [];
 
@@ -501,7 +574,7 @@ window._renderLayerPanel = function() {
         if (rPartial) indeterminateKeys.push(r.key);
 
         const isExpanded = grp.forceExpand || st.expanded.has(r.key);
-        const rgb = r.color || [0, 114, 206];
+        const rgb = (useRouteColors && r.color) ? r.color : feedRgb;
         const swatchBg = 'rgb(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ')';
         const rSoloActive = st.soloKey === 'route:' + r.key;
         const rHlActive = hl && hl.feed === activeFeed.feed && hl.route_key === r.key;
@@ -706,8 +779,10 @@ window._renderGtfsDeckLayers = function(recenter) {
     }
 
     const showStops = window._gtfsDisplayOpts ? !!window._gtfsDisplayOpts.show_stops : true;
+    const useRouteColors = window._gtfsDisplayOpts ? window._gtfsDisplayOpts.use_route_colors !== false : true;
     const feeds = payload.feeds || [];
     for (const f of feeds) {
+        const feedRgb = window._getFeedFallbackRgb(f);
         const st = window._getLayerState(f.feed);
         const cacheKey = f.gen + '|' + (f._ver ?? 0) + '|' + (st.visVersion || 0) + '|' + (showStops ? '1' : '0');
         let visiblePaths = st._visiblePaths;
@@ -746,7 +821,7 @@ window._renderGtfsDeckLayers = function(recenter) {
                 data: visiblePaths,
                 getPath: d => d.path,
                 getColor: d => {
-                    const rgb = d.color || [0, 114, 206];
+                    const rgb = (useRouteColors && d.color) ? d.color : feedRgb;
                     if (hv) {
                         if (d.feed === hv.feed && hv.shapeIds.has(d.shape_id_str)) {
                             return [rgb[0], rgb[1], rgb[2], 255];
@@ -773,7 +848,7 @@ window._renderGtfsDeckLayers = function(recenter) {
                 pickable: true,
                 autoHighlight: false,
                 updateTriggers: {
-                    getColor: [hlKey, hoverKey],
+                    getColor: [hlKey, hoverKey, useRouteColors],
                     getWidth: [hlKey, hoverKey]
                 }
             }));
@@ -790,7 +865,7 @@ window._renderGtfsDeckLayers = function(recenter) {
                     data: focusPaths,
                     getPath: d => d.path,
                     getColor: d => {
-                        const rgb = d.color || [0, 114, 206];
+                        const rgb = (useRouteColors && d.color) ? d.color : feedRgb;
                         return [rgb[0], rgb[1], rgb[2], 255];
                     },
                     getWidth: 6,
@@ -814,6 +889,50 @@ window._renderGtfsDeckLayers = function(recenter) {
                 radiusMaxPixels: 8,
                 pickable: true
             }));
+        }
+
+        let endpointPaths = [];
+        if (hl && hl.feed === f.feed && hl.shape_id) {
+            endpointPaths = visiblePaths.filter(d => d.shape_id_str === hl.shape_id);
+        } else if (st.soloKey) {
+            endpointPaths = visiblePaths;
+        } else if (st.hidden.size > 0 && visiblePaths.length > 0 && visiblePaths.length <= 6) {
+            endpointPaths = visiblePaths;
+        }
+
+        if (endpointPaths.length > 0) {
+            const endpoints = window._buildClusteredEndpoints(endpointPaths, f.feed);
+            if (endpoints.length > 0) {
+                layers.push(new deck.ScatterplotLayer({
+                    id: f.feed + '_endpoints',
+                    data: endpoints,
+                    getPosition: d => d.pos,
+                    getFillColor: d => d.color,
+                    getLineColor: [255, 255, 255, 255],
+                    stroked: true,
+                    lineWidthUnits: 'pixels',
+                    getLineWidth: 2,
+                    lineWidthMinPixels: 2,
+                    getRadius: 35,
+                    radiusMinPixels: 8,
+                    radiusMaxPixels: 11,
+                    pickable: true,
+                }));
+                layers.push(new deck.TextLayer({
+                    id: f.feed + '_endpoints_labels',
+                    data: endpoints,
+                    getPosition: d => d.pos,
+                    getText: d => d.glyph,
+                    getColor: [255, 255, 255, 255],
+                    getSize: d => d.glyph.length > 1 ? 8.5 : 10,
+                    sizeUnits: 'pixels',
+                    fontFamily: 'system-ui, -apple-system, sans-serif',
+                    fontWeight: '700',
+                    getTextAnchor: 'middle',
+                    getAlignmentBaseline: 'center',
+                    pickable: false,
+                }));
+            }
         }
     }
 
@@ -976,6 +1095,7 @@ window.syncGtfsMap = async function(spec) {
         window._gtfsDisplayOpts = {
             show_stops: !!spec.show_stops,
             show_rail_ref: !!spec.show_rail_ref,
+            use_route_colors: spec.use_route_colors !== false,
         };
 
         const feedsSpec = spec.feeds || {};

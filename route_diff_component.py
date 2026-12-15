@@ -336,6 +336,61 @@ def _compute_route_bbox(shapes_list: list[tuple[str, np.ndarray, np.ndarray]]) -
     return [round(min_lon, 5), round(min_lat, 5), round(max_lon, 5), round(max_lat, 5)]
 
 
+def _build_route_endpoints(
+    shapes_a: list[tuple[str, np.ndarray, np.ndarray]],
+    shapes_b: list[tuple[str, np.ndarray, np.ndarray]],
+    cluster_deg: float = 0.0012,
+) -> list[dict]:
+    """Cluster start/end coordinates across both feeds (~120m radius) to avoid zoomed-out overlap."""
+    raw = []
+    for feed_tag, shapes in (("A", shapes_a), ("B", shapes_b)):
+        for _, lon, lat in shapes:
+            if len(lon) < 2:
+                continue
+            raw.append((float(lon[0]), float(lat[0]), "s", feed_tag))
+            raw.append((float(lon[-1]), float(lat[-1]), "e", feed_tag))
+
+    thresh_sq = cluster_deg * cluster_deg
+    clusters = []
+    for lo, la, kind, ftag in raw:
+        hit = None
+        for cl in clusters:
+            dx = lo - cl["lon"]
+            dy = la - cl["lat"]
+            if (dx * dx + dy * dy) <= thresh_sq:
+                hit = cl
+                break
+        if hit is not None:
+            hit["sum_lon"] += lo
+            hit["sum_lat"] += la
+            hit["cnt"] += 1
+            hit["lon"] = hit["sum_lon"] / hit["cnt"]
+            hit["lat"] = hit["sum_lat"] / hit["cnt"]
+            hit["kinds"].add(kind)
+            hit["feeds"].add(ftag)
+        else:
+            clusters.append(
+                {
+                    "sum_lon": lo,
+                    "sum_lat": la,
+                    "cnt": 1,
+                    "lon": lo,
+                    "lat": la,
+                    "kinds": {kind},
+                    "feeds": {ftag},
+                }
+            )
+
+    out = []
+    for cl in clusters:
+        ks = cl["kinds"]
+        fs = cl["feeds"]
+        k_code = "se" if ("s" in ks and "e" in ks) else ("s" if "s" in ks else "e")
+        f_code = "AB" if ("A" in fs and "B" in fs) else ("B" if "B" in fs else "A")
+        out.append({"pos": [round(cl["lon"], 5), round(cl["lat"], 5)], "k": k_code, "f": f_code})
+    return out
+
+
 def _format_pair_label(ga: dict, gb: dict) -> str:
     la = ga["label"]
     lb = gb["label"]
@@ -641,6 +696,7 @@ def compute_route_diff_bytes(
                 "shapes_a": len(shapes_a),
                 "shapes_b": len(shapes_b),
                 "bbox": bbox,
+                "ep": [] if whole else _build_route_endpoints(shapes_a, shapes_b),
             }
         )
 

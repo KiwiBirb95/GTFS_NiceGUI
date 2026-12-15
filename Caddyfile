@@ -1,4 +1,4 @@
-{$SITE_ADDRESS:161-153-23-69.sslip.io} {
+gtfs-workbench.dev, 161-153-23-69.sslip.io {
     encode zstd gzip
 
     request_body {
@@ -8,4 +8,8 @@
     reverse_proxy gtfs-studio:8080 {
         flush_interval -1
     }
+}
+
+www.gtfs-workbench.dev {
+    redir https://gtfs-workbench.dev{uri} permanent
 }

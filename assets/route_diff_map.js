@@ -435,6 +435,63 @@ window._renderRouteDiffDeck = function(recenter) {
         }
     }
 
+    if (st.soloKey) {
+        const soloRoute = (payload.routes || []).find(r => r.key === st.soloKey);
+        const rawEp = soloRoute?.ep || [];
+        if (rawEp.length > 0) {
+            const epData = rawEp.map(e => {
+                const glyph = e.k === 'se' ? 'S/E' : (e.k === 's' ? 'S' : 'E');
+                const role = e.k === 'se' ? 'Start & End Terminal' : (e.k === 's' ? 'Start Point' : 'End Point');
+                const feedDesc = e.f === 'B'
+                    ? 'New Terminus (Feed B)'
+                    : (e.f === 'A' ? 'Old Terminus (Feed A)' : 'Shared Terminus (Feed A & B)');
+                const color = e.f === 'B'
+                    ? [16, 185, 129, 255]
+                    : (e.f === 'A' ? [239, 68, 68, 255] : [99, 102, 241, 255]);
+                return {
+                    pos: e.pos,
+                    k: e.k,
+                    f: e.f,
+                    glyph,
+                    color,
+                    tooltip_text:
+                        role + ' — ' + feedDesc +
+                        '\nRoute: ' + (soloRoute?.label || '') +
+                        '\nCoord: ' + e.pos[1].toFixed(5) + ', ' + e.pos[0].toFixed(5),
+                };
+            });
+            layers.push(new deck.ScatterplotLayer({
+                id: 'rdiff_endpoints',
+                data: epData,
+                getPosition: d => d.pos,
+                getFillColor: d => d.color,
+                getLineColor: [255, 255, 255, 255],
+                stroked: true,
+                lineWidthUnits: 'pixels',
+                getLineWidth: 2,
+                lineWidthMinPixels: 2,
+                getRadius: 35,
+                radiusMinPixels: 8,
+                radiusMaxPixels: 11,
+                pickable: true,
+            }));
+            layers.push(new deck.TextLayer({
+                id: 'rdiff_endpoints_labels',
+                data: epData,
+                getPosition: d => d.pos,
+                getText: d => d.glyph,
+                getColor: [255, 255, 255, 255],
+                getSize: d => d.glyph.length > 1 ? 8.5 : 10,
+                sizeUnits: 'pixels',
+                fontFamily: 'system-ui, -apple-system, sans-serif',
+                fontWeight: '700',
+                getTextAnchor: 'middle',
+                getAlignmentBaseline: 'center',
+                pickable: false,
+            }));
+        }
+    }
+
     if (container.dataset.rdHoverBound !== '1') {
         container.dataset.rdHoverBound = '1';
         container.addEventListener('mouseleave', () => window._setRouteDiffHover(null, 'map'));
@@ -457,7 +514,20 @@ window._renderRouteDiffDeck = function(recenter) {
             controller: true,
             layers: layers,
             getTooltip: ({ object }) => {
-                if (!object || !object.label) return null;
+                if (!object) return null;
+                if (object.tooltip_text) {
+                    return {
+                        text: object.tooltip_text,
+                        style: {
+                            backgroundColor: '#1e293b',
+                            color: '#f8fafc',
+                            fontSize: '12px',
+                            borderRadius: '6px',
+                            padding: '6px 10px',
+                        },
+                    };
+                }
+                if (!object.label) return null;
                 const stText = object.st === 'added'
                     ? 'Added in Feed B'
                     : (object.st === 'removed' ? 'Removed from Feed A' : 'Unchanged corridor');
