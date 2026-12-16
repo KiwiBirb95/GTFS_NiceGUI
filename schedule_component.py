@@ -95,6 +95,70 @@ def _norm_hex_color(raw: Any, fallback_idx: int) -> str:
     return _FALLBACK_ROUTE_PALETTE[fallback_idx % len(_FALLBACK_ROUTE_PALETTE)]
 
 
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+    first = date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return first + timedelta(days=offset + (n - 1) * 7)
+
+
+def _last_weekday(year: int, month: int, weekday: int) -> date:
+    if month == 12:
+        last_day = date(year, 12, 31)
+    else:
+        last_day = date(year, month + 1, 1) - timedelta(days=1)
+    offset = (last_day.weekday() - weekday) % 7
+    return last_day - timedelta(days=offset)
+
+
+def _get_us_holidays_for_years(years: list[int]) -> dict[str, dict[str, str]]:
+    """Return US federal, observed, and major transit-impacting holidays keyed by YYYY-MM-DD."""
+    if not years:
+        return {}
+    min_y = min(years)
+    max_y = max(years)
+    priority = {"transit": 1, "observed": 2, "federal": 3}
+    holidays: dict[str, dict[str, str]] = {}
+
+    def put(dt: date, name: str, kind: str):
+        key = dt.strftime("%Y-%m-%d")
+        cur = holidays.get(key)
+        if cur is None or priority[kind] >= priority[cur["kind"]]:
+            holidays[key] = {"name": name, "kind": kind}
+
+    for y in range(min_y - 1, max_y + 2):
+        thanksgiving = _nth_weekday(y, 11, 3, 4)  # 4th Thursday in Nov
+        # Transit-affecting days (lower priority so observed federal wins if overlapping)
+        put(thanksgiving + timedelta(days=1), "Day After Thanksgiving", "transit")
+        put(date(y, 12, 24), "Christmas Eve", "transit")
+        put(date(y, 12, 31), "New Year's Eve", "transit")
+
+        # Floating Monday/Thursday federal holidays
+        put(_nth_weekday(y, 1, 0, 3), "MLK Jr. Day", "federal")
+        put(_nth_weekday(y, 2, 0, 3), "Presidents' Day", "federal")
+        put(_last_weekday(y, 5, 0), "Memorial Day", "federal")
+        put(_nth_weekday(y, 9, 0, 1), "Labor Day", "federal")
+        put(_nth_weekday(y, 10, 0, 2), "Columbus / Indigenous Peoples' Day", "federal")
+        put(thanksgiving, "Thanksgiving Day", "federal")
+
+        # Fixed-date federal holidays + Sat/Sun observed days
+        fixed = [
+            (date(y, 1, 1), "New Year's Day"),
+            (date(y, 6, 19), "Juneteenth"),
+            (date(y, 7, 4), "Independence Day"),
+            (date(y, 11, 11), "Veterans Day"),
+            (date(y, 12, 25), "Christmas Day"),
+        ]
+        for dt, name in fixed:
+            put(dt, name, "federal")
+            if dt.weekday() == 5:  # Saturday -> observed Friday
+                put(dt - timedelta(days=1), f"{name} (Observed)", "observed")
+            elif dt.weekday() == 6:  # Sunday -> observed Monday
+                put(dt + timedelta(days=1), f"{name} (Observed)", "observed")
+
+    target_years = set(range(min_y, max_y + 1))
+    return {k: v for k, v in holidays.items() if int(k[:4]) in target_years}
+
+
 def _compute_frequency_trip_counts(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
     """Return expanded daily trip multiplier per trip_id for frequency-based trips."""
     freq_df = tables.get("frequencies.txt")
@@ -138,14 +202,18 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
         "default_date": None,
         "summary": {},
         "typical_by_dow": [0, 0, 0, 0, 0, 0, 0],
+        "holidays_in_span": [],
+        "holidays_by_date": {},
         "qa_alerts": {
             "zero_days": [],
             "spike_days": [],
             "drop_days": [],
+            "unhandled_holidays": [],
             "span_clamped": False,
         },
         "days": {},
         "_active_services_by_date": {},
+        "_all_routes_meta": [],
     }
     if not tables or "trips.txt" not in tables or tables["trips.txt"].empty:
         return empty_result
@@ -252,6 +320,40 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
     active_services_by_date: dict[str, set[str]] = {}
     dow_active_counts: list[list[int]] = [[] for _ in range(7)]
     empty_set: set[str] = set()
+    holidays_by_date = _get_us_holidays_for_years(list(range(min_date.year, max_date.year + 1)))
+
+    # Build full route catalog for "Paused today" detection in Day Timeline
+    all_rids = sorted({rid for rset in svc_routes.values() for rid in rset}, key=_natural_sort_key)
+    ro_meta_lookup: dict[str, dict[str, Any]] = {}
+    ro_df = tables.get("routes.txt")
+    if ro_df is not None and not ro_df.empty and "route_id" in ro_df.columns:
+        r_ids = _clean_series(ro_df["route_id"]).tolist()
+        r_sns = _clean_series(ro_df["route_short_name"]).tolist() if "route_short_name" in ro_df.columns else [""] * len(ro_df)
+        r_lns = _clean_series(ro_df["route_long_name"]).tolist() if "route_long_name" in ro_df.columns else [""] * len(ro_df)
+        r_cols = _clean_series(ro_df["route_color"]).tolist() if "route_color" in ro_df.columns else [""] * len(ro_df)
+        for rid, sn, ln, col in zip(r_ids, r_sns, r_lns, r_cols):
+            if rid and rid not in ro_meta_lookup:
+                ro_meta_lookup[rid] = {"sn": sn, "ln": ln, "col": col}
+
+    all_routes_meta: list[dict[str, str]] = []
+    for idx, rid in enumerate(all_rids):
+        meta = ro_meta_lookup.get(rid, {})
+        sn = meta.get("sn", "")
+        ln = meta.get("ln", "")
+        if sn and ln and sn != ln:
+            label = f"{sn} — {ln}"
+        else:
+            label = sn or ln or rid
+        all_routes_meta.append(
+            {
+                "route_id": rid,
+                "short_name": sn or rid,
+                "long_name": ln,
+                "label": label,
+                "color": _norm_hex_color(meta.get("col", ""), idx),
+            }
+        )
+    all_routes_meta.sort(key=lambda r: _natural_sort_key(r["short_name"] or r["label"]))
 
     cur = min_date
     while cur <= max_date:
@@ -297,6 +399,9 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
             "exc": exc_kind,
             "added_trips": int(added_trips),
             "removed_trips": int(removed_trips),
+            "added_sids": sorted(actually_added)[:8] if has_cal_table else [],
+            "removed_sids": sorted(actually_removed)[:8] if has_cal_table else [],
+            "holiday": holidays_by_date.get(d_str),
             "_dow": dow,
         }
         active_services_by_date[d_str] = active
@@ -321,6 +426,8 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
     zero_days: list[str] = []
     spike_days: list[dict[str, Any]] = []
     drop_days: list[dict[str, Any]] = []
+    unhandled_holidays: list[dict[str, Any]] = []
+    holidays_in_span: list[dict[str, Any]] = []
     active_day_count = 0
     exception_day_count = 0
     first_active_str: str | None = None
@@ -357,6 +464,34 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
         info["vs_pct"] = vs_pct
         info["typical"] = typ
 
+        hol = info.get("holiday")
+        if hol:
+            holidays_in_span.append(
+                {
+                    "date": d_str,
+                    "name": hol["name"],
+                    "kind": hol["kind"],
+                    "trips": t_cnt,
+                    "exc": exc_kind,
+                    "vs_pct": vs_pct,
+                }
+            )
+            if (
+                hol["kind"] in ("federal", "observed")
+                and dow < 5
+                and t_cnt > 0
+                and exc_kind == ""
+                and vs_pct > -10
+            ):
+                unhandled_holidays.append(
+                    {
+                        "date": d_str,
+                        "name": hol["name"],
+                        "trips": t_cnt,
+                        "vs_pct": vs_pct,
+                    }
+                )
+
         if t_cnt > 0 and vs_pct >= 25:
             spike_days.append({"date": d_str, "trips": t_cnt, "vs_pct": vs_pct})
         elif t_cnt > 0 and vs_pct <= -25 and exc_kind == "":
@@ -388,17 +523,21 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
             "zero_days": len(zero_days),
             "exception_days": exception_day_count,
             "normal_weekday_trips": int(round(normal_ref)) if all_active_counts else 0,
-            "total_routes_scheduled": len({rid for rset in svc_routes.values() for rid in rset}),
+            "total_routes_scheduled": len(all_routes_meta),
         },
         "typical_by_dow": typical_by_dow,
+        "holidays_in_span": holidays_in_span,
+        "holidays_by_date": holidays_by_date,
         "qa_alerts": {
             "zero_days": zero_days,
             "spike_days": spike_days,
             "drop_days": drop_days,
+            "unhandled_holidays": unhandled_holidays,
             "span_clamped": span_clamped,
         },
         "days": days_raw,
         "_active_services_by_date": active_services_by_date,
+        "_all_routes_meta": all_routes_meta,
     }
 
 
@@ -564,7 +703,7 @@ def get_schedule_calendar_json(feed: FeedState) -> bytes:
     if not feed.tables:
         return json.dumps({"has_schedule": False, "reason": "No feed loaded."}).encode("utf-8")
     cal = _ensure_calendar_cache(feed)
-    public_payload = {k: v for k, v in cal.items() if k != "_active_services_by_date"}
+    public_payload = {k: v for k, v in cal.items() if not k.startswith("_")}
     return json.dumps(public_payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
@@ -627,11 +766,14 @@ def _expand_frequency_rows_for_day(
 
 
 def _pack_gantt_lanes(trips: list[dict[str, Any]]) -> int:
-    """Assign greedy non-overlapping lane indices; return total lane count."""
+    """Assign greedy non-overlapping lane indices and headway gaps; return total lane count."""
     trips.sort(key=lambda t: (t["start_sec"], t["end_sec"], t["trip_id"]))
     lane_ends: list[int] = []
+    prev_start: int | None = None
     for tr in trips:
         st = tr["start_sec"]
+        tr["prev_gap_min"] = int(round((st - prev_start) / 60.0)) if prev_start is not None else None
+        prev_start = st
         en = max(st + 60, tr["end_sec"])
         placed = -1
         for idx, last_end in enumerate(lane_ends):
@@ -658,6 +800,8 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
     spans_df = _ensure_trip_spans_cache(feed)
     active_services = cal.get("_active_services_by_date", {}).get(date_str, set())
     day_info = cal.get("days", {}).get(date_str, {})
+    day_holiday = day_info.get("holiday") or cal.get("holidays_by_date", {}).get(date_str)
+    all_routes_meta = cal.get("_all_routes_meta", [])
 
     if spans_df.empty or not active_services:
         return json.dumps(
@@ -665,6 +809,7 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
                 "has_schedule": True,
                 "date": date_str,
                 "day_info": day_info,
+                "holiday": day_holiday,
                 "active_services": sorted(active_services),
                 "total_trips": 0,
                 "total_routes": 0,
@@ -673,6 +818,7 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
                 "min_sec": 0,
                 "max_sec": 86400,
                 "routes_summary": [],
+                "paused_routes": all_routes_meta,
                 "groups": [],
             },
             separators=(",", ":"),
@@ -690,6 +836,7 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
                 "has_schedule": True,
                 "date": date_str,
                 "day_info": day_info,
+                "holiday": day_holiday,
                 "active_services": sorted(active_services),
                 "total_trips": 0,
                 "total_routes": 0,
@@ -698,6 +845,7 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
                 "min_sec": 0,
                 "max_sec": 86400,
                 "routes_summary": [],
+                "paused_routes": all_routes_meta,
                 "groups": [],
             },
             separators=(",", ":"),
@@ -849,14 +997,20 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
                 "fallback_color": rmeta["fallback_color"],
                 "route_type": rmeta["route_type"],
                 "trip_count": int(len(rdf)),
+                "first_str": _format_gtfs_time(rmeta["first_sec"]),
+                "last_str": _format_gtfs_time(rmeta["last_sec"]),
                 "subgroups": subgroups,
             }
         )
+
+    active_rid_set = set(route_meta_map.keys())
+    paused_routes = [r for r in all_routes_meta if r["route_id"] not in active_rid_set]
 
     payload = {
         "has_schedule": True,
         "date": date_str,
         "day_info": day_info,
+        "holiday": day_holiday,
         "active_services": sorted(active_services),
         "total_trips": total_trips,
         "total_routes": total_routes,
@@ -865,6 +1019,7 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
         "min_sec": 0,
         "max_sec": max_sec,
         "routes_summary": routes_summary,
+        "paused_routes": paused_routes,
         "groups": groups_out,
     }
     return json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")

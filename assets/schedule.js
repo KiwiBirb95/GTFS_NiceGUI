@@ -37,6 +37,7 @@
         selectedRoutes: null, // array of route_ids or null for default
         routeSearch: '',
         qaExpanded: true,
+        pausedExpanded: false,
     };
 
     function escHtml(s) {
@@ -129,15 +130,21 @@
         const vsStr = info.typical > 0
             ? (vsPct > 0 ? `+${vsPct}%` : `${vsPct}%`)
             : 'n/a';
+        const holHtml = info.holiday
+            ? `<div style="margin-bottom:6px;"><span class="sched-holiday-pill">★ ${escHtml(info.holiday.name)}</span></div>`
+            : '';
         const excLines = [];
         if (info.added_trips > 0) {
-            excLines.push(`<div style="color:#16a34a;">Added</div><div style="color:#16a34a;font-weight:700;">+${info.added_trips.toLocaleString()} trips</div>`);
+            const addIds = (info.added_sids || []).join(', ');
+            excLines.push(`<div style="color:#16a34a;">Added${addIds ? ` (${escHtml(addIds)})` : ''}</div><div style="color:#16a34a;font-weight:700;">+${info.added_trips.toLocaleString()} trips</div>`);
         }
         if (info.removed_trips > 0) {
-            excLines.push(`<div style="color:#ef4444;">Removed</div><div style="color:#ef4444;font-weight:700;">-${info.removed_trips.toLocaleString()} trips</div>`);
+            const remIds = (info.removed_sids || []).join(', ');
+            excLines.push(`<div style="color:#ef4444;">Removed${remIds ? ` (${escHtml(remIds)})` : ''}</div><div style="color:#ef4444;font-weight:700;">-${info.removed_trips.toLocaleString()} trips</div>`);
         }
         return `
             <div class="sched-pop-title">${escHtml(dateLabel)}</div>
+            ${holHtml}
             <div class="sched-pop-grid">
                 <div class="sched-pop-muted">Service level</div><div style="font-weight:700;">${escHtml(lvlLabel)}</div>
                 <div class="sched-pop-muted">Trips</div><div style="font-weight:700;">${Number(info.trips || 0).toLocaleString()}</div>
@@ -161,10 +168,11 @@
                 <span class="sched-legend-item"><i class="sched-legend-swatch sched-lvl-4"></i>High</span>
                 <span class="sched-legend-item"><i class="sched-legend-swatch sched-lvl-5"></i>Peak</span>
                 <span style="opacity:0.4;">|</span>
-                <strong>EXCEPTIONS</strong>
+                <strong>EXCEPTIONS &amp; HOLIDAYS</strong>
                 <span class="sched-legend-item"><i class="sched-exc-mark added" style="position:static;display:inline-block;"></i>Added</span>
                 <span class="sched-legend-item"><i class="sched-exc-mark removed" style="position:static;display:inline-block;"></i>Removed</span>
                 <span class="sched-legend-item"><i class="sched-exc-mark mixed" style="position:static;display:inline-block;"></i>Mixed</span>
+                <span class="sched-legend-item"><span class="sched-holiday-star">★</span>Holiday</span>
                 <span style="opacity:0.4;">|</span>
                 <strong>COVERAGE</strong>
                 <span class="sched-legend-item"><i class="sched-legend-swatch" style="box-shadow:inset 0 0 0 2px #f59e0b;border:none;"></i>Start</span>
@@ -178,19 +186,23 @@
         const zeroDays = qa.zero_days || [];
         const spikeDays = qa.spike_days || [];
         const dropDays = qa.drop_days || [];
-        const totalIssues = zeroDays.length + spikeDays.length + dropDays.length + (qa.span_clamped ? 1 : 0);
+        const unhandledHols = qa.unhandled_holidays || [];
+        const totalIssues = zeroDays.length + spikeDays.length + dropDays.length + unhandledHols.length + (qa.span_clamped ? 1 : 0);
 
         if (totalIssues === 0) {
             return `
                 <div class="sched-qa-banner clean">
                     <div class="sched-qa-header">
-                        <span class="sched-qa-title">✓ Calendar Health: No 0-trip gap days or unexpected service spikes detected (${escHtml(cal.start_date)} to ${escHtml(cal.end_date)}).</span>
+                        <span class="sched-qa-title">✓ Calendar Health: No 0-trip gap days, unhandled holidays, or unexpected service spikes detected (${escHtml(cal.start_date)} to ${escHtml(cal.end_date)}).</span>
                     </div>
                 </div>
             `;
         }
 
         const chips = [];
+        unhandledHols.slice(0, 6).forEach((item) => {
+            chips.push(`<button class="sched-qa-chip holiday" data-jump-date="${escHtml(item.date)}">★ No holiday exc: ${escHtml(item.name)} (${escHtml(item.date)})</button>`);
+        });
         zeroDays.slice(0, 8).forEach((d) => {
             chips.push(`<button class="sched-qa-chip warn" data-jump-date="${escHtml(d)}">0 trips: ${escHtml(d)}</button>`);
         });
@@ -210,7 +222,7 @@
         return `
             <div class="sched-qa-banner">
                 <div class="sched-qa-header">
-                    <span class="sched-qa-title">⚠ Service Calendar QA: ${zeroDays.length} zero-trip day(s), ${spikeDays.length} spike(s) (≥+25%), ${dropDays.length} unexplained drop(s) (≤-25%)</span>
+                    <span class="sched-qa-title">⚠ Service Calendar QA: ${zeroDays.length} zero-trip day(s), ${unhandledHols.length} unhandled holiday(s), ${spikeDays.length} spike(s) (≥+25%), ${dropDays.length} unexplained drop(s) (≤-25%)</span>
                     <button class="sched-btn" data-toggle-qa="1">${uiState.qaExpanded ? 'Hide Details' : 'Show Details'}</button>
                 </div>
                 ${uiState.qaExpanded ? `<div class="sched-qa-items">${chips.join('')}</div>` : ''}
@@ -222,6 +234,7 @@
         const sm = cal.summary || {};
         const years = cal.years || [uiState.year];
         const yIdx = years.indexOf(uiState.year);
+        const hols = cal.holidays_in_span || [];
 
         let navHtml = '';
         if (uiState.view === 'year') {
@@ -246,6 +259,18 @@
             `;
         }
 
+        const curDateVal = uiState.date || cal.default_date || cal.start_date || '';
+        const holidaySelectHtml = hols.length > 0 ? `
+            <select class="sched-select" data-holiday-select="1" title="Jump to a holiday in feed span">
+                <option value="">★ Jump to holiday (${hols.length})...</option>
+                ${hols.map((h) => {
+                    const vsStr = h.vs_pct ? `, ${h.vs_pct > 0 ? '+' : ''}${h.vs_pct}%` : '';
+                    const sel = uiState.view === 'day' && uiState.date === h.date ? 'selected' : '';
+                    return `<option value="${escHtml(h.date)}" ${sel}>★ ${escHtml(h.date.slice(5))} · ${escHtml(h.name)} (${Number(h.trips || 0).toLocaleString()}t${escHtml(vsStr)})</option>`;
+                }).join('')}
+            </select>
+        ` : '';
+
         return `
             <div class="sched-toolbar">
                 <div class="sched-nav-group">
@@ -255,6 +280,13 @@
                         <button class="sched-view-tab ${uiState.view === 'day' ? 'active' : ''}" data-set-view="day">Day Timeline</button>
                     </div>
                     ${navHtml}
+                    <input type="date" class="sched-date-input"
+                           value="${escHtml(curDateVal)}"
+                           min="${escHtml(cal.start_date || '')}"
+                           max="${escHtml(cal.end_date || '')}"
+                           data-jump-picker="1"
+                           title="Jump to date timeline" />
+                    ${holidaySelectHtml}
                 </div>
                 <div class="sched-summary-chips">
                     <span class="sched-chip">Span: ${escHtml(cal.start_date)} → ${escHtml(cal.end_date)}</span>
@@ -268,6 +300,7 @@
 
     function renderYearView(cal) {
         const daysMap = cal.days || {};
+        const holsByDate = cal.holidays_by_date || {};
         const today = todayYmd();
         const year = uiState.year;
         const monthsHtml = [];
@@ -286,8 +319,10 @@
                 const ymd = fmtYmd(year, m, d);
                 const info = daysMap[ymd];
                 const isToday = ymd === today;
+                const hol = (info && info.holiday) || holsByDate[ymd];
+                const holDot = hol ? `<span class="sched-hol-dot" title="${escHtml(hol.name)}"></span>` : '';
                 if (!info) {
-                    cells.push(`<div class="sched-mini-cell out-range ${isToday ? 'is-today' : ''}">${d}</div>`);
+                    cells.push(`<div class="sched-mini-cell out-range ${isToday ? 'is-today' : ''}" ${hol ? `title="${escHtml(hol.name)}"` : ''}>${d}${holDot}</div>`);
                 } else {
                     if (info.trips > 0) {
                         activeDaysInMonth++;
@@ -299,7 +334,7 @@
                         <div class="sched-mini-cell in-range sched-lvl-${info.level} ${covCls} ${isToday ? 'is-today' : ''}"
                              data-hover-day="${escHtml(ymd)}"
                              data-open-day="${escHtml(ymd)}">
-                            ${d}${excDot}
+                            ${d}${excDot}${holDot}
                         </div>
                     `);
                 }
@@ -330,6 +365,7 @@
 
     function renderMonthView(cal) {
         const daysMap = cal.days || {};
+        const holsByDate = cal.holidays_by_date || {};
         const today = todayYmd();
         const year = uiState.year;
         const month = uiState.month;
@@ -350,11 +386,16 @@
             const numHtml = isToday
                 ? `<span class="sched-day-num today-badge">${dayNum}</span>`
                 : `<span class="sched-day-num">${dayNum}</span>`;
+            const hol = (info && info.holiday) || holsByDate[ymd];
 
             if (!info) {
                 cards.push(`
                     <div class="sched-day-card out-range">
-                        <div class="sched-day-top">${numHtml}</div>
+                        <div class="sched-day-top">
+                            ${numHtml}
+                            ${hol ? '<span class="sched-holiday-star">★</span>' : ''}
+                        </div>
+                        ${hol ? `<div class="sched-holiday-label" title="${escHtml(hol.name)}">${escHtml(hol.name)}</div>` : ''}
                         <div class="sched-day-bottom"><span class="sched-day-routes-row">Outside feed</span></div>
                     </div>
                 `);
@@ -365,6 +406,7 @@
             const excPill = info.exc
                 ? `<span class="sched-day-exc-pill">${info.exc === 'added' ? '+Exc' : (info.exc === 'removed' ? '-Exc' : '±Exc')}</span>`
                 : '';
+            const holStar = hol ? `<span class="sched-holiday-star" title="${escHtml(hol.name)}">★</span>` : '';
             const deltaBadge = Math.abs(info.vs_pct || 0) >= 10 && info.typical > 0
                 ? `<span class="sched-delta-pill ${info.vs_pct > 0 ? 'pos' : ''}">${info.vs_pct > 0 ? '+' : ''}${info.vs_pct}%</span>`
                 : '';
@@ -373,9 +415,12 @@
                 <div class="sched-day-card in-range sched-lvl-${info.level} ${covCls}"
                      data-hover-day="${escHtml(ymd)}"
                      data-open-day="${escHtml(ymd)}">
-                    <div class="sched-day-top">
-                        ${numHtml}
-                        ${excPill}
+                    <div>
+                        <div class="sched-day-top">
+                            ${numHtml}
+                            <div style="display:flex;align-items:center;gap:4px;">${excPill}${holStar}</div>
+                        </div>
+                        ${hol ? `<div class="sched-holiday-label" title="${escHtml(hol.name)}">${escHtml(hol.name)}</div>` : ''}
                     </div>
                     <div class="sched-day-bottom">
                         <div class="sched-day-trips">${Number(info.trips || 0).toLocaleString()} trips</div>
@@ -431,6 +476,43 @@
             ? `<span class="sched-chip" style="border-color:rgba(245,158,11,0.5);">Large feed (${totalTrips.toLocaleString()} trips / ${totalRoutes} routes): showing ${selectedSet.size} selected routes (max 20)</span>`
             : `<span class="sched-chip">${totalTrips.toLocaleString()} trips across ${totalRoutes} routes</span>`;
 
+        const activeSids = dayData.active_services || [];
+        const dayHol = dayData.holiday || (dayData.day_info && dayData.day_info.holiday);
+        const dayInfoObj = dayData.day_info || {};
+        const vsBadge = dayInfoObj.typical > 0
+            ? `<span class="sched-chip">${dayInfoObj.vs_pct > 0 ? '+' : ''}${dayInfoObj.vs_pct || 0}% vs typical day</span>`
+            : '';
+
+        const svcStripHtml = (dayHol || activeSids.length > 0) ? `
+            <div class="sched-svc-strip">
+                ${dayHol ? `<span class="sched-holiday-pill">★ ${escHtml(dayHol.name)}</span>` : ''}
+                ${vsBadge}
+                <span style="font-weight:700;color:var(--app-muted);margin-left:2px;">Active service_ids (${activeSids.length}):</span>
+                ${activeSids.slice(0, 6).map((sid) => `<span class="sched-svc-pill">${escHtml(sid)}</span>`).join('')}
+                ${activeSids.length > 6 ? `<span class="sched-chip">+${activeSids.length - 6} more</span>` : ''}
+            </div>
+        ` : '';
+
+        const pausedRoutes = dayData.paused_routes || [];
+        const pausedHtml = pausedRoutes.length > 0 ? `
+            <div class="sched-paused-bar">
+                <div class="sched-paused-hdr">
+                    <span>⏸ ${pausedRoutes.length} route${pausedRoutes.length === 1 ? '' : 's'} not running on this day (${pausedRoutes.slice(0, 4).map((r) => escHtml(r.short_name)).join(', ')}${pausedRoutes.length > 4 ? `, +${pausedRoutes.length - 4} more` : ''})</span>
+                    <button class="sched-btn" data-toggle-paused="1">${uiState.pausedExpanded ? 'Hide Paused' : 'Show Paused'}</button>
+                </div>
+                ${uiState.pausedExpanded ? `
+                    <div class="sched-paused-list">
+                        ${pausedRoutes.map((r) => `
+                            <span class="sched-paused-chip" title="${escHtml(r.label)}">
+                                <span class="sched-route-dot" style="background:${escHtml(r.color)};opacity:0.5;"></span>
+                                ${escHtml(r.short_name)}
+                            </span>
+                        `).join('')}
+                    </div>
+                ` : ''}
+            </div>
+        ` : '';
+
         const pickerHtml = summary.length > 0 ? `
             <div class="sched-route-picker">
                 <div class="sched-route-picker-top">
@@ -458,6 +540,8 @@
         const groups = dayData.groups || [];
         if (groups.length === 0) {
             return `
+                ${svcStripHtml}
+                ${pausedHtml}
                 ${pickerHtml}
                 <div class="sched-empty-state">
                     No scheduled trips operate on <strong>${escHtml(uiState.date)}</strong>.
@@ -500,6 +584,7 @@
                         end_str: tr.end_str,
                         dur_min: tr.dur_min,
                         stop_count: tr.stop_count,
+                        prev_gap_min: tr.prev_gap_min,
                     };
                     const leftPct = Math.max(0, ((tr.start_sec - minSec) / spanSec) * 100);
                     const widthPct = Math.max(0.45, ((Math.max(tr.end_sec, tr.start_sec + 180) - tr.start_sec) / spanSec) * 100);
@@ -525,7 +610,8 @@
                                <span title="${escHtml(rg.label)}">${escHtml(rg.label)}</span>
                            </span>
                            <span class="sched-count-pill">${rg.trip_count}</span>
-                       </div>`
+                       </div>
+                       ${rg.first_str && rg.last_str ? `<div class="sched-span-meta">Span: ${escHtml(rg.first_str)}–${escHtml(rg.last_str)}</div>` : ''}`
                     : '';
 
                 return `
@@ -548,6 +634,8 @@
         }).join('');
 
         return `
+            ${svcStripHtml}
+            ${pausedHtml}
             ${pickerHtml}
             <div class="sched-gantt-outer">
                 <div class="sched-gantt-inner" style="${axisWidthStyle}">
@@ -710,6 +798,40 @@
             });
         }
 
+        const pausedToggle = root.querySelector('[data-toggle-paused]');
+        if (pausedToggle) {
+            pausedToggle.addEventListener('click', () => {
+                uiState.pausedExpanded = !uiState.pausedExpanded;
+                render();
+            });
+        }
+
+        const jumpPicker = root.querySelector('[data-jump-picker]');
+        if (jumpPicker) {
+            jumpPicker.addEventListener('change', () => {
+                const d = jumpPicker.value;
+                if (d) {
+                    uiState.year = parseInt(d.slice(0, 4), 10);
+                    uiState.month = parseInt(d.slice(5, 7), 10);
+                    uiState.selectedRoutes = null;
+                    loadDay(d);
+                }
+            });
+        }
+
+        const holSelect = root.querySelector('[data-holiday-select]');
+        if (holSelect) {
+            holSelect.addEventListener('change', () => {
+                const d = holSelect.value;
+                if (d) {
+                    uiState.year = parseInt(d.slice(0, 4), 10);
+                    uiState.month = parseInt(d.slice(5, 7), 10);
+                    uiState.selectedRoutes = null;
+                    loadDay(d);
+                }
+            });
+        }
+
         root.querySelectorAll('[data-jump-date]').forEach((chip) => {
             chip.addEventListener('click', () => {
                 const d = chip.getAttribute('data-jump-date');
@@ -817,6 +939,7 @@
                         ${tr.headsign ? `<div class="sched-pop-muted">Headsign</div><div>${escHtml(tr.headsign)}</div>` : ''}
                         <div class="sched-pop-muted">Time</div><div style="font-weight:700;">${escHtml(tr.start_str)} – ${escHtml(tr.end_str)}</div>
                         <div class="sched-pop-muted">Duration</div><div>${tr.dur_min} min</div>
+                        ${tr.prev_gap_min != null ? `<div class="sched-pop-muted">Headway</div><div>${tr.prev_gap_min} min after prev</div>` : ''}
                         <div class="sched-pop-muted">Stops</div><div>${tr.stop_count}</div>
                         <div class="sched-pop-muted">Service ID</div><div>${escHtml(tr.service_id)}</div>
                     </div>
