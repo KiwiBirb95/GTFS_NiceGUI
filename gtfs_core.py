@@ -36,6 +36,28 @@ GTFS_PRIMARY_KEYS = {
     "feed_info.txt": ["feed_publisher_name"],
 }
 
+GTFS_FALLBACK_KEYS = {
+    "routes.txt": [["route_short_name"], ["route_long_name"], ["route_short_name", "route_long_name"]],
+    "stops.txt": [["stop_code"], ["stop_name"]],
+    "agency.txt": [["agency_name"]],
+    "calendar.txt": [["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]],
+}
+
+
+def _composite_key_set(df: pd.DataFrame, keys: list[str]) -> set[tuple[str, ...]]:
+    if df.empty or not keys:
+        return set()
+    cols = [df[k].fillna("").astype(str).str.strip().tolist() for k in keys]
+    return {tup for tup in zip(*cols) if any(tup)}
+
+
+def _key_overlap_ratio(df_a: pd.DataFrame, df_b: pd.DataFrame, keys: list[str]) -> float:
+    """Return fraction of distinct non-empty keys shared between Feed A and Feed B (0.0 to 1.0)."""
+    sa = _composite_key_set(df_a, keys)
+    sb = _composite_key_set(df_b, keys)
+    denom = max(len(sa), len(sb))
+    return (len(sa & sb) / denom) if denom else 0.0
+
 
 def sort_gtfs_filenames(filenames) -> list[str]:
     return sorted(
@@ -252,7 +274,16 @@ def normalize_key_value(val, col_name: str) -> str:
     return s
 
 
-def compute_table_diff_duckdb(df_a: pd.DataFrame, df_b: pd.DataFrame, filename: str):
+def compute_table_diff_duckdb(
+    df_a: pd.DataFrame,
+    df_b: pd.DataFrame,
+    filename: str,
+    match_keys: list[str] | None = None,
+    ignore_surrogate_ids: bool = True,
+    ignore_cols: list[str] | None = None,
+    dedup: bool = False,
+    auto_fallback: bool = True,
+):
     cols_a = list(df_a.columns)
     cols_b = list(df_b.columns)
 
@@ -260,10 +291,39 @@ def compute_table_diff_duckdb(df_a: pd.DataFrame, df_b: pd.DataFrame, filename: 
     removed_cols = [c for c in cols_a if c not in cols_b]
     common_cols = [c for c in cols_a if c in cols_b]
 
-    default_keys = GTFS_PRIMARY_KEYS.get(filename, [])
-    keys = [k for k in default_keys if k in common_cols]
-    if not keys:
-        keys = [common_cols[0]] if common_cols else []
+    primary_keys = [k for k in GTFS_PRIMARY_KEYS.get(filename, []) if k in common_cols]
+    explicit_keys = [k for k in (match_keys or []) if k in common_cols]
+    auto_note = ""
+
+    if explicit_keys:
+        keys = explicit_keys
+    else:
+        keys = list(primary_keys) if primary_keys else ([common_cols[0]] if common_cols else [])
+        if (
+            keys
+            and auto_fallback
+            and filename in GTFS_FALLBACK_KEYS
+            and max(len(df_a), len(df_b)) <= 100_000
+        ):
+            primary_overlap = _key_overlap_ratio(df_a, df_b, keys)
+            if primary_overlap < 0.20:
+                best_cand = None
+                best_overlap = primary_overlap
+                for cand in GTFS_FALLBACK_KEYS[filename]:
+                    if not all(c in common_cols for c in cand):
+                        continue
+                    ov = _key_overlap_ratio(df_a, df_b, cand)
+                    if ov >= 0.35 and ov > best_overlap + 0.15:
+                        best_overlap = ov
+                        best_cand = cand
+                if best_cand:
+                    orig_str = ", ".join(keys)
+                    keys = list(best_cand)
+                    auto_note = (
+                        f"{int(round(primary_overlap * 100))}% overlap on {orig_str} — "
+                        f"auto-matched by {', '.join(keys)} ({int(round(best_overlap * 100))}% overlap)"
+                    )
+
     if not keys:
         return None, None, None, None, {"error": f"No common columns to join `{filename}`."}
 
@@ -273,13 +333,25 @@ def compute_table_diff_duckdb(df_a: pd.DataFrame, df_b: pd.DataFrame, filename: 
         a_df[k] = a_df[k].apply(lambda v: normalize_key_value(v, k))
         b_df[k] = b_df[k].apply(lambda v: normalize_key_value(v, k))
 
-    compare_cols = [c for c in common_cols if c not in keys]
+    ignore_set = set(ignore_cols or [])
+    if ignore_surrogate_ids:
+        for pk in primary_keys:
+            if pk not in keys:
+                ignore_set.add(pk)
+
+    compare_cols = [c for c in common_cols if c not in keys and c not in ignore_set]
 
     con = duckdb.connect(database=":memory:")
     con.register("tbl_a", a_df)
     con.register("tbl_b", b_df)
 
-    join_cond = " AND ".join([f'a."{k}" = b."{k}"' for k in keys])
+    part_expr = ", ".join(f'"{k}"' for k in keys)
+    tie_a = compare_cols + [c for c in a_df.columns if c not in keys and c not in compare_cols]
+    tie_b = compare_cols + [c for c in b_df.columns if c not in keys and c not in compare_cols]
+    order_a = ", ".join(f'"{c}"' for c in tie_a) if tie_a else "1"
+    order_b = ", ".join(f'"{c}"' for c in tie_b) if tie_b else "1"
+
+    join_cond = " AND ".join([f'a."{k}" = b."{k}"' for k in keys]) + " AND a._occ = b._occ"
     key_selects = ", ".join([f'COALESCE(a."{k}", b."{k}") AS "{k}"' for k in keys])
 
     if compare_cols:
@@ -287,17 +359,17 @@ def compute_table_diff_duckdb(df_a: pd.DataFrame, df_b: pd.DataFrame, filename: 
         mod_cond = " OR ".join(distinct_checks)
         status_sql = f"""
             CASE
-                WHEN b."{keys[0]}" IS NULL THEN 'REMOVED'
-                WHEN a."{keys[0]}" IS NULL THEN 'ADDED'
+                WHEN b._occ IS NULL THEN 'REMOVED'
+                WHEN a._occ IS NULL THEN 'ADDED'
                 WHEN ({mod_cond}) THEN 'MODIFIED'
                 ELSE 'UNCHANGED'
             END AS _diff_status
         """
     else:
-        status_sql = f"""
+        status_sql = """
             CASE
-                WHEN b."{keys[0]}" IS NULL THEN 'REMOVED'
-                WHEN a."{keys[0]}" IS NULL THEN 'ADDED'
+                WHEN b._occ IS NULL THEN 'REMOVED'
+                WHEN a._occ IS NULL THEN 'ADDED'
                 ELSE 'UNCHANGED'
             END AS _diff_status
         """
@@ -307,14 +379,37 @@ def compute_table_diff_duckdb(df_a: pd.DataFrame, df_b: pd.DataFrame, filename: 
     all_col_selects = ", ".join(a_cols_sql + b_cols_sql)
     extra_str = f", {all_col_selects}" if all_col_selects else ""
 
+    sort_terms = []
+    for k in keys:
+        k_expr = f'COALESCE(a."{k}", b."{k}")'
+        sort_terms.append(
+            f"TRY_CAST(NULLIF(regexp_extract(CAST({k_expr} AS VARCHAR), '^([0-9]+)', 1), '') AS BIGINT) NULLS LAST"
+        )
+        sort_terms.append(k_expr)
+    sort_terms.append("COALESCE(a._occ, b._occ)")
+    order_sql = ", ".join(sort_terms)
+
+    dedup_filter = "WHERE _occ = 1" if dedup else ""
+
     query = f"""
+        WITH a_num AS (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY {part_expr} ORDER BY {order_a}) AS _occ
+            FROM tbl_a
+        ),
+        b_num AS (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY {part_expr} ORDER BY {order_b}) AS _occ
+            FROM tbl_b
+        ),
+        a_ready AS (SELECT * FROM a_num {dedup_filter}),
+        b_ready AS (SELECT * FROM b_num {dedup_filter})
         SELECT
             {key_selects},
+            COALESCE(a._occ, b._occ) AS _occ,
             {status_sql}
             {extra_str}
-        FROM tbl_a a
-        FULL OUTER JOIN tbl_b b ON {join_cond}
-        ORDER BY {', '.join([f'"{k}"' for k in keys])}
+        FROM a_ready a
+        FULL OUTER JOIN b_ready b ON {join_cond}
+        ORDER BY {order_sql}
     """
 
     merged_df = con.execute(query).df()
@@ -323,6 +418,10 @@ def compute_table_diff_duckdb(df_a: pd.DataFrame, df_b: pd.DataFrame, filename: 
     counts = merged_df["_diff_status"].value_counts().to_dict()
     summary = {
         "keys": keys,
+        "primary_keys": primary_keys,
+        "ignored_cols": sorted(ignore_set),
+        "auto_note": auto_note,
+        "dedup": bool(dedup),
         "added": int(counts.get("ADDED", 0)),
         "removed": int(counts.get("REMOVED", 0)),
         "modified": int(counts.get("MODIFIED", 0)),

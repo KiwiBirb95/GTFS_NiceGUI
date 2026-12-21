@@ -7,6 +7,7 @@ import socket
 from fastapi.responses import HTMLResponse, Response
 from nicegui import app, background_tasks, run, ui
 
+from catalog_component import FeedCatalogPanel
 from diff_component import CrossFeedDiffPanel
 from editor_component import FeedEditorPanel
 from gtfs_core import (create_gtfs_zip_bytes, get_gtfs_service_date_range,
@@ -18,7 +19,8 @@ from map_component import (MAP_HEAD_HTML, DualMapPanel,
 from route_diff_component import RouteSpatialDiffPanel
 from schedule_component import (SchedulePanel, get_schedule_calendar_json,
                                 get_schedule_day_json)
-from state import SESSIONS, SCHEDULE_TABLES, AppState, read_upload_event, resource_path
+from state import (SCHEDULE_TABLES, SESSIONS, AppState, read_upload_event,
+                   resource_path)
 
 SPATIAL_FILES = {"shapes.txt", "stops.txt", "trips.txt", "routes.txt", "stop_times.txt"}
 ASSETS_DIR = resource_path("assets")
@@ -257,7 +259,6 @@ def index_page():
         render_history_list()
 
     # --- Workspace UI State ---
-    pre_focus_feeds_open = True
     editors: dict[str, FeedEditorPanel] = {}
     editor_view_mode = {"val": "split"}
     editor_split = {"pct": 50.0}
@@ -274,9 +275,11 @@ def index_page():
             ui.timer(0.03, schedule_panel.ensure_fresh, once=True)
         elif e.value == "compare":
             ui.timer(0.02, diff_panel.ensure_fresh, once=True)
+        elif e.value == "catalog":
+            ui.timer(0.03, catalog_panel.ensure_fresh, once=True)
 
     with ui.header(elevated=False).classes("app-header items-center justify-between px-4 py-1.5 gap-3"):
-        with ui.row().classes("items-center gap-2"):
+        with ui.row().classes("flex-1 min-w-0 items-center gap-2"):
             with ui.button(icon="history", on_click=drawer.toggle).props("flat round dense").tooltip(
                 "Toggle Change Log & Undo/Redo"
             ):
@@ -287,7 +290,7 @@ def index_page():
 
         with ui.tabs(value="map", on_change=on_workspace_tab_change).props(
             "dense no-caps indicator-color=primary"
-        ).mark("workspace-tabs") as workspace_tabs:
+        ).classes("shrink-0").mark("workspace-tabs") as workspace_tabs:
             ui.tab("map", label="Map", icon="map")
             with ui.tab("route_diff", label="Route Diff", icon="alt_route"):
                 route_diff_ready_badge = ui.badge("", color="positive").props("floating rounded")
@@ -297,8 +300,9 @@ def index_page():
                 compare_ready_badge = ui.badge("", color="positive").props("floating rounded")
                 compare_ready_badge.set_visibility(False)
             tab_editors = ui.tab("editors", label="Editors", icon="edit_note")
+            ui.tab("catalog", label="Feeds", icon="cloud_download")
 
-        with ui.row().classes("items-center gap-2"):
+        with ui.row().classes("flex-1 min-w-0 items-center justify-end gap-2"):
             feeds_btn = ui.button(
                 "Feeds (0/2)",
                 icon="folder_zip",
@@ -339,14 +343,6 @@ def index_page():
 
         def open_feeds_bar():
             set_feeds_bar(True)
-
-        def on_diff_focus_toggle(is_focused: bool):
-            nonlocal pre_focus_feeds_open
-            if is_focused:
-                pre_focus_feeds_open = feeds_bar.visible
-                set_feeds_bar(False)
-            else:
-                set_feeds_bar(pre_focus_feeds_open)
 
         def update_header_indicators():
             has_a = bool(state.feed_a.tables)
@@ -395,17 +391,72 @@ def index_page():
             if refresher is not None:
                 refresher.refresh()
 
+        async def load_feed_bytes(p: str, fname: str, raw_bytes: bytes):
+            state.touch()
+            if len(raw_bytes) > MAX_UPLOAD_BYTES:
+                ui.notify(f"{fname} exceeds the {MAX_UPLOAD_MB} MB upload limit.", type="warning")
+                return
+            allowed, reason = check_capacity_for_heavy_op(SESSIONS, state.session_id, "ZIP load")
+            if not allowed:
+                ui.notify(reason or "Server busy.", type="warning")
+                return
+            ui.notify(f"Parsing {fname}...", type="info")
+            tables = await run.io_bound(load_gtfs_tables_from_bytes, raw_bytes)
+            if not tables:
+                ui.notify(f"No valid .txt tables found in {fname}.", type="negative")
+                return
+            feed = state.get_feed(p)
+            feed.clear()
+            editor_prefs.pop(p, None)
+            feed.filename = fname
+            feed.raw_zip_bytes = raw_bytes
+            feed.tables = tables
+            feed.mark_spatial_dirty()
+
+            render_service_badge(p)
+            map_panel.reset_shape_selections(p)
+            map_panel.rebuild_controls(prefer_overlay=True)
+            map_panel.refresh_map(recenter=True, clear_highlight=True)
+            diff_panel.invalidate_cache()
+            diff_panel.rebuild()
+            route_diff_panel.invalidate_cache()
+            if workspace_tabs.value == "route_diff":
+                ui.timer(0.02, route_diff_panel.ensure_fresh, once=True)
+            schedule_panel.invalidate_cache(p)
+            if workspace_tabs.value == "schedule":
+                ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
+            rebuild_editors_panel()
+            refresh_history_drawer()
+            update_header_indicators()
+            ui.notify(f"Loaded {fname} ({len(tables)} tables)", type="positive")
+
         with feeds_bar:
             with ui.row().classes("w-full gap-3 no-wrap items-stretch"):
-                for pfx, title, dot_cls, card_mark in [
-                    ("feed_a", "Feed A", "bg-feed-a", "feed-a-card"),
-                    ("feed_b", "Feed B", "bg-feed-b", "feed-b-card"),
+                for pfx, title, dot_cls, card_cls, title_cls, dl_color, card_mark in [
+                    (
+                        "feed_a",
+                        "Feed A",
+                        "bg-feed-a",
+                        "feed-card-a",
+                        "text-blue-700 dark:text-blue-300",
+                        "primary",
+                        "feed-a-card",
+                    ),
+                    (
+                        "feed_b",
+                        "Feed B",
+                        "bg-feed-b",
+                        "feed-card-b",
+                        "text-orange-700 dark:text-orange-300",
+                        "deep-orange-7",
+                        "feed-b-card",
+                    ),
                 ]:
-                    with ui.card().classes("w-1/2 app-card p-3 gap-2").props("flat bordered").mark(card_mark):
+                    with ui.card().classes(f"flex-1 min-w-0 app-card {card_cls} p-3 gap-2").props("flat bordered").mark(card_mark):
                         with ui.row().classes("w-full items-center justify-between gap-2"):
                             with ui.row().classes("items-center gap-2"):
                                 ui.element("span").classes(f"inline-block w-2.5 h-2.5 rounded-full {dot_cls}")
-                                ui.label(title).classes("text-sm font-semibold")
+                                ui.label(title).classes(f"text-sm font-semibold {title_cls}")
 
                             with ui.row().classes("items-center gap-1"):
                                 dl_url = f"/api/download-gtfs/{state.session_id}/{pfx}"
@@ -415,7 +466,7 @@ def index_page():
                                         icon="download",
                                         on_click=lambda u=dl_url: ui.download(u),
                                     )
-                                    .props("flat dense no-caps color=primary")
+                                    .props(f"flat dense no-caps color={dl_color}")
                                 )
                                 dl_btn.set_enabled(False)
                                 download_btns[pfx] = dl_btn
@@ -446,49 +497,8 @@ def index_page():
                                 )
 
                         async def handle_zip_upload(e, p=pfx):
-                            state.touch()
                             fname, raw_bytes = await read_upload_event(e)
-                            if len(raw_bytes) > MAX_UPLOAD_BYTES:
-                                ui.notify(
-                                    f"{fname} exceeds the {MAX_UPLOAD_MB} MB upload limit.",
-                                    type="warning",
-                                )
-                                return
-                            allowed, reason = check_capacity_for_heavy_op(
-                                SESSIONS, state.session_id, "ZIP upload"
-                            )
-                            if not allowed:
-                                ui.notify(reason or "Server busy.", type="warning")
-                                return
-                            ui.notify(f"Parsing {fname}...", type="info")
-                            tables = await run.io_bound(load_gtfs_tables_from_bytes, raw_bytes)
-                            if not tables:
-                                ui.notify(f"No valid .txt tables found in {fname}.", type="negative")
-                                return
-                            feed = state.get_feed(p)
-                            feed.clear()
-                            editor_prefs.pop(p, None)
-                            feed.filename = fname
-                            feed.raw_zip_bytes = raw_bytes
-                            feed.tables = tables
-                            feed.mark_spatial_dirty()
-
-                            render_service_badge(p)
-                            map_panel.reset_shape_selections(p)
-                            map_panel.rebuild_controls(prefer_overlay=True)
-                            map_panel.refresh_map(recenter=True, clear_highlight=True)
-                            diff_panel.invalidate_cache()
-                            diff_panel.rebuild()
-                            route_diff_panel.invalidate_cache()
-                            if workspace_tabs.value == "route_diff":
-                                ui.timer(0.02, route_diff_panel.ensure_fresh, once=True)
-                            schedule_panel.invalidate_cache(p)
-                            if workspace_tabs.value == "schedule":
-                                ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
-                            rebuild_editors_panel()
-                            refresh_history_drawer()
-                            update_header_indicators()
-                            ui.notify(f"Loaded {fname} ({len(tables)} tables)", type="positive")
+                            await load_feed_bytes(p, fname, raw_bytes)
 
                         ui.upload(
                             label=f"Upload {title} GTFS (.zip)",
@@ -603,12 +613,14 @@ def index_page():
             with ui.tab_panel("compare").classes("p-0"):
                 diff_panel = CrossFeedDiffPanel(
                     state,
-                    on_focus_toggle=on_diff_focus_toggle,
                     on_open_feeds=open_feeds_bar,
                 )
 
             with ui.tab_panel("editors").classes("p-0"):
                 render_editors_panel()
+
+            with ui.tab_panel("catalog").classes("p-0"):
+                catalog_panel = FeedCatalogPanel(state, on_load_feed_bytes=load_feed_bytes)
 
     # --- Event Sync Bus (Only refreshes what actually changed!) ---
     def on_state_event(event_type: str, target: str | None):
