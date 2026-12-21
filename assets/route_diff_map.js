@@ -561,6 +561,10 @@ window._renderRouteDiffDeck = function(recenter) {
                         const route = (window._gtfsRouteDiffPayload?.routes || []).find(r => r.key === rk);
                         stObj.soloKey = rk;
                         stObj.soloLabel = route ? route.label : rk;
+                        window._renderRouteDiffSidebar();
+                        window._renderRouteDiffDeck(false);
+                        if (route && route.bbox) window._zoomRouteDiffBbox(route.bbox);
+                        return;
                     }
                     window._renderRouteDiffSidebar();
                     window._renderRouteDiffDeck(false);

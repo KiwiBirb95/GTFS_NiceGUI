@@ -75,6 +75,32 @@
         box-shadow: none !important;
     }
 
+    .feed-card-a {
+        background: #f5f9ff !important;
+        border: 1.5px solid rgba(37, 99, 235, 0.30) !important;
+    }
+    body.body--dark .feed-card-a {
+        background: rgba(37, 99, 235, 0.08) !important;
+        border-color: rgba(96, 165, 250, 0.34) !important;
+    }
+    .feed-card-a .app-upload.q-uploader {
+        background: var(--app-surface) !important;
+        border-color: rgba(37, 99, 235, 0.28) !important;
+    }
+
+    .feed-card-b {
+        background: #fff8f3 !important;
+        border: 1.5px solid rgba(234, 88, 12, 0.30) !important;
+    }
+    body.body--dark .feed-card-b {
+        background: rgba(234, 88, 12, 0.08) !important;
+        border-color: rgba(251, 146, 60, 0.34) !important;
+    }
+    .feed-card-b .app-upload.q-uploader {
+        background: var(--app-surface) !important;
+        border-color: rgba(234, 88, 12, 0.28) !important;
+    }
+
     .app-pill {
         display: inline-flex;
         align-items: center;

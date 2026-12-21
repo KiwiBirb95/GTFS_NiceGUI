@@ -735,6 +735,35 @@ body.body--dark {
     border-bottom: 1px solid var(--app-border);
 }
 
+.sched-route-hdr-row {
+    display: flex;
+    background: var(--app-surface-subtle);
+    border-bottom: 1px solid var(--app-border);
+}
+
+.sched-route-hdr-label {
+    position: sticky;
+    left: 0;
+    z-index: 5;
+    width: 230px;
+    min-width: 230px;
+    flex-shrink: 0;
+    padding: 5px 10px;
+    background: var(--app-surface-subtle);
+    border-right: 1px solid var(--app-border);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
+.sched-route-hdr-track {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+}
+
 .sched-subgroup-row {
     display: flex;
     border-top: 1px dashed var(--app-border);
@@ -801,6 +830,18 @@ body.body--dark {
     color: var(--app-text);
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
+}
+
+.sched-count-pill.total {
+    background: rgba(37, 99, 235, 0.12);
+    border-color: rgba(37, 99, 235, 0.35);
+    color: #1d4ed8;
+}
+
+.body--dark .sched-count-pill.total {
+    background: rgba(59, 130, 246, 0.22);
+    border-color: rgba(96, 165, 250, 0.45);
+    color: #93c5fd;
 }
 
 .sched-row-track {

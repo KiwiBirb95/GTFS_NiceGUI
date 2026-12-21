@@ -603,24 +603,13 @@
                     `;
                 }).join('');
 
-                const labelTitle = sIdx === 0
-                    ? `<div class="sched-row-title">
-                           <span class="sched-row-name">
-                               <span class="sched-route-dot" style="background:${escHtml(barColor)};"></span>
-                               <span title="${escHtml(rg.label)}">${escHtml(rg.label)}</span>
-                           </span>
-                           <span class="sched-count-pill">${rg.trip_count}</span>
-                       </div>
-                       ${rg.first_str && rg.last_str ? `<div class="sched-span-meta">Span: ${escHtml(rg.first_str)}–${escHtml(rg.last_str)}</div>` : ''}`
-                    : '';
-
+                const tripWord = Number(sg.trip_count) === 1 ? 'trip' : 'trips';
                 return `
                     <div class="sched-subgroup-row ${sIdx === 0 ? 'first-sub' : ''}">
                         <div class="sched-row-label" style="min-height:${trackHeight}px;">
-                            ${labelTitle}
                             <div class="sched-row-sub">
                                 <span title="${escHtml(sg.label)}">${escHtml(sg.label)}</span>
-                                <span class="sched-count-pill">${sg.trip_count}</span>
+                                <span class="sched-count-pill">${sg.trip_count} ${tripWord}</span>
                             </div>
                         </div>
                         <div class="sched-row-track" style="height:${trackHeight}px;--sched-hours:${totalHours};">
@@ -630,7 +619,29 @@
                 `;
             }).join('');
 
-            return `<div class="sched-route-block">${subHtml}</div>`;
+            const dirCount = (rg.subgroups || []).length;
+            const spanHtml = rg.first_str && rg.last_str
+                ? `<span class="sched-span-meta">Span: ${escHtml(rg.first_str)}–${escHtml(rg.last_str)}</span>`
+                : '';
+            const routeHdrHtml = `
+                <div class="sched-route-hdr-row">
+                    <div class="sched-route-hdr-label">
+                        <div class="sched-row-title">
+                            <span class="sched-row-name">
+                                <span class="sched-route-dot" style="background:${escHtml(barColor)};"></span>
+                                <span title="${escHtml(rg.label)}">${escHtml(rg.label)}</span>
+                            </span>
+                            <span class="sched-count-pill total">${rg.trip_count} total</span>
+                        </div>
+                    </div>
+                    <div class="sched-route-hdr-track">
+                        ${spanHtml}
+                        <span class="sched-span-meta">· ${dirCount} ${dirCount === 1 ? 'direction' : 'directions'}</span>
+                    </div>
+                </div>
+            `;
+
+            return `<div class="sched-route-block">${routeHdrHtml}${subHtml}</div>`;
         }).join('');
 
         return `

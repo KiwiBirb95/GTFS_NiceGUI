@@ -366,14 +366,33 @@ window._ensureLayerPanelListeners = function(panel) {
             if (st.expanded.has(rkey)) st.expanded.delete(rkey);
             else st.expanded.add(rkey);
             window._renderLayerPanel();
+        } else if (action === 'focus-route') {
+            const rkey = btn.dataset.routeKey;
+            const route = (feed.routes || []).find(r => r.key === rkey);
+            if (st.expanded.has(rkey)) st.expanded.delete(rkey);
+            else st.expanded.add(rkey);
+            window._renderLayerPanel();
+            if (route && route.bbox) window.zoomToGtfsBbox(route.bbox);
         } else if (action === 'solo-route') {
             const rkey = btn.dataset.routeKey;
             const route = (feed.routes || []).find(r => r.key === rkey);
             if (!route) return;
+            const activating = st.soloKey !== 'route:' + rkey;
             toggleSolo(feed, 'route:' + rkey, route.label, (route.shapes || []).map(s => s.shape_id));
+            if (activating && route.bbox) window.zoomToGtfsBbox(route.bbox);
         } else if (action === 'solo-shape') {
             const sid = btn.dataset.shapeId;
+            const activating = st.soloKey !== 'shape:' + sid;
             toggleSolo(feed, 'shape:' + sid, sid, [sid]);
+            if (activating) {
+                for (const r of (feed.routes || [])) {
+                    const sh = (r.shapes || []).find(s => s.shape_id === sid);
+                    if (sh && sh.bbox) {
+                        window.zoomToGtfsBbox(sh.bbox);
+                        break;
+                    }
+                }
+            }
         } else if (action === 'zoom-route') {
             const rkey = btn.dataset.routeKey;
             const route = (feed.routes || []).find(r => r.key === rkey);
@@ -431,6 +450,7 @@ window._ensureBadgeListeners = function(badge) {
         const st = window._getLayerState(feed.feed);
         const allIds = window._getFeedAllShapeIds(feed);
 
+        let zoomBbox = null;
         if (action === 'hide-shape') {
             st.soloKey = null; st.soloLabel = ''; st.soloPrev = null;
             st.hidden.add(hl.shape_id);
@@ -444,6 +464,13 @@ window._ensureBadgeListeners = function(badge) {
                 st.hidden = new Set(allIds.filter(id => id !== hl.shape_id));
                 st.soloKey = 'shape:' + hl.shape_id;
                 st.soloLabel = hl.shape_id;
+                for (const r of (feed.routes || [])) {
+                    const sh = (r.shapes || []).find(s => s.shape_id === hl.shape_id);
+                    if (sh && sh.bbox) {
+                        zoomBbox = sh.bbox;
+                        break;
+                    }
+                }
             }
         } else if (action === 'solo-route') {
             const route = (feed.routes || []).find(r => r.key === hl.route_key);
@@ -458,6 +485,7 @@ window._ensureBadgeListeners = function(badge) {
                     st.hidden = new Set(allIds.filter(id => !keep.has(id)));
                     st.soloKey = key;
                     st.soloLabel = route.label;
+                    if (route.bbox) zoomBbox = route.bbox;
                 }
             }
         }
@@ -465,6 +493,7 @@ window._ensureBadgeListeners = function(badge) {
         window._gtfsActiveSidebarFeed = feed.feed;
         window._renderLayerPanel();
         window._renderGtfsDeckLayers(false);
+        if (zoomBbox) window.zoomToGtfsBbox(zoomBbox);
     });
 };
 
@@ -593,7 +622,7 @@ window._renderLayerPanel = function() {
                 '</button>' +
                 '<input type="checkbox" class="gtfs-lp-chk" data-lp-check="route" data-route-key="' + escRKey + '"' + (rAllChecked ? ' checked' : '') + ' />' +
                 '<span class="gtfs-lp-swatch" style="background:' + swatchBg + ';"></span>' +
-                '<div class="gtfs-lp-label-col" data-lp-action="toggle-expand" data-route-key="' + escRKey + '" title="' + window._escGtfsHtml(r.label) + '">' +
+                '<div class="gtfs-lp-label-col" data-lp-action="focus-route" data-route-key="' + escRKey + '" title="' + window._escGtfsHtml(r.label) + '">' +
                     '<span class="gtfs-lp-title">' + window._escGtfsHtml(r.label) + '</span>' +
                 '</div>' +
                 '<span class="gtfs-lp-badge">' + rVis + '/' + rShapes.length + '</span>' +
@@ -1003,6 +1032,15 @@ window._renderGtfsDeckLayers = function(recenter) {
                     }
                     window._renderLayerPanel();
                     window._renderGtfsDeckLayers(false);
+                    const matchedFeed = (window._gtfsMapPayload?.feeds || []).find(f => f.feed === info.object.feed);
+                    const matchedRoute = matchedFeed && info.object.route_key
+                        ? (matchedFeed.routes || []).find(r => r.key === info.object.route_key)
+                        : null;
+                    const matchedShape = matchedRoute && info.object.shape_id_str
+                        ? (matchedRoute.shapes || []).find(s => s.shape_id === info.object.shape_id_str)
+                        : null;
+                    const targetBbox = (matchedRoute && matchedRoute.bbox) || (matchedShape && matchedShape.bbox) || info.object.bbox;
+                    if (targetBbox) window.zoomToGtfsBbox(targetBbox);
                     requestAnimationFrame(() => {
                         const panel = document.getElementById('gtfs-layer-panel');
                         if (!panel) return;
