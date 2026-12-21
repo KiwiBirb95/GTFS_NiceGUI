@@ -1,0 +1,38 @@
+name: Deploy to OCI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # Adds a manual "Run workflow" button in GitHub Actions
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Python syntax check
+        run: python3 -m py_compile *.py
+
+      - name: Deploy to OCI VM
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$OCI_SSH_KEY" | tr -d '\r' > ~/.ssh/oci_key
+          chmod 600 ~/.ssh/oci_key
+          ssh-keyscan -H "$OCI_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/oci_key -o StrictHostKeyChecking=yes "${OCI_USER}@${OCI_HOST}" '
+            set -e
+            cd ~/gtfs-studio
+            git pull --ff-only
+            sudo docker compose up -d --build
+            sudo docker image prune -f
+          '
