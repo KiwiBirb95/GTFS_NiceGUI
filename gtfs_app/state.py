@@ -1,15 +1,16 @@
-import sys
+"""Per-tab session state shared by the UI panels and the HTTP API."""
 import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Callable
 
 import pandas as pd
 
 MAX_HISTORY = 20
 SPATIAL_TABLES = {"shapes.txt", "stops.txt", "trips.txt", "routes.txt", "stop_times.txt"}
+
+
 SCHEDULE_TABLES = {
     "calendar.txt",
     "calendar_dates.txt",
@@ -20,38 +21,9 @@ SCHEDULE_TABLES = {
     "feed_info.txt",
 }
 
+
 # Global per-tab session registry used by FastAPI HTTP routes (map JSON, ZIP, reports)
 SESSIONS: dict[str, "AppState"] = {}
-
-
-def get_bundle_dir() -> Path:
-    """Return directory holding bundled data files (PyInstaller _MEIPASS or source dir)."""
-    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        return Path(sys._MEIPASS)
-    return Path(__file__).resolve().parent
-
-
-def get_app_dir() -> Path:
-    """Return directory containing the running executable (or source dir in dev mode)."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent
-
-
-def resource_path(*parts: str) -> Path:
-    """Resolve a bundled or app-local resource path in both dev and frozen modes."""
-    bundled = get_bundle_dir().joinpath(*parts)
-    if bundled.exists():
-        return bundled
-    local = get_app_dir().joinpath(*parts)
-    if local.exists():
-        return local
-    return bundled
-
-
-async def read_upload_event(e) -> tuple[str, bytes]:
-    """Read filename and raw bytes from a NiceGUI 4.x upload event."""
-    return e.file.name, await e.file.read()
 
 
 @dataclass
@@ -87,6 +59,13 @@ class FeedState:
         self.schedule_trip_spans_cache = None
         self.schedule_trip_spans_version = -1
 
+    def mark_table_changed(self, filename: str):
+        """Drop cached results that were built from this table."""
+        if filename in SPATIAL_TABLES:
+            self.mark_spatial_dirty()
+        if filename in SCHEDULE_TABLES:
+            self.mark_schedule_dirty()
+
     def clear(self):
         self.filename = None
         self.raw_zip_bytes = None
@@ -109,7 +88,6 @@ class AppState:
         self.session_id: str = uuid.uuid4().hex
         self.feed_a = FeedState(prefix="feed_a", label="Feed A")
         self.feed_b = FeedState(prefix="feed_b", label="Feed B")
-        self.map_json_bytes: bytes = b"{}"
         self.route_diff_bytes: bytes = b"{}"
         self.last_active: float = time.monotonic()
         self._listeners: list[Callable[[str, str | None], None]] = []
@@ -123,7 +101,6 @@ class AppState:
     def clear_all_feeds(self):
         self.feed_a.clear()
         self.feed_b.clear()
-        self.map_json_bytes = b"{}"
         self.route_diff_bytes = b"{}"
 
     def get_feed(self, prefix: str) -> FeedState:
@@ -171,10 +148,7 @@ class AppState:
 
         feed.history_idx = len(feed.history) - 1
         feed.tables[filename] = new_df
-        if filename in SPATIAL_TABLES:
-            feed.mark_spatial_dirty()
-        if filename in SCHEDULE_TABLES:
-            feed.mark_schedule_dirty()
+        feed.mark_table_changed(filename)
         self.touch()
 
         event = "cell_edit" if silent_editor else "table_mutated"
@@ -188,10 +162,7 @@ class AppState:
         entry = feed.history[feed.history_idx]
         feed.tables[entry["filename"]] = entry["prev_df"].copy()
         feed.history_idx -= 1
-        if entry["filename"] in SPATIAL_TABLES:
-            feed.mark_spatial_dirty()
-        if entry["filename"] in SCHEDULE_TABLES:
-            feed.mark_schedule_dirty()
+        feed.mark_table_changed(entry["filename"])
         self.touch()
         self.notify("history_changed", f"{prefix}:{entry['filename']}")
         return entry["filename"]
@@ -203,10 +174,7 @@ class AppState:
         feed.history_idx += 1
         entry = feed.history[feed.history_idx]
         feed.tables[entry["filename"]] = entry["new_df"].copy()
-        if entry["filename"] in SPATIAL_TABLES:
-            feed.mark_spatial_dirty()
-        if entry["filename"] in SCHEDULE_TABLES:
-            feed.mark_schedule_dirty()
+        feed.mark_table_changed(entry["filename"])
         self.touch()
         self.notify("history_changed", f"{prefix}:{entry['filename']}")
         return entry["filename"]

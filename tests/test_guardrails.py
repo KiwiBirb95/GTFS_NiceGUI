@@ -2,8 +2,8 @@ import time
 
 import pandas as pd
 
-from guardrails import IDLE_TIMEOUT_SEC, evict_idle_sessions
-from state import AppState
+from gtfs_app.guardrails import IDLE_TIMEOUT_SEC, evict_idle_sessions
+from gtfs_app.state import AppState
 
 
 def idle_session(loaded: bool, idle_for: float) -> AppState:

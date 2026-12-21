@@ -26,7 +26,8 @@ RUN useradd --create-home --shell /bin/bash appuser && \
         "https://github.com/MobilityData/gtfs-validator/releases/download/v${VALIDATOR_VERSION}/gtfs-validator-${VALIDATOR_VERSION}-cli.jar" && \
     chown -R appuser:appuser /app
 
-COPY --chown=appuser:appuser *.py ./
+COPY --chown=appuser:appuser main.py ./
+COPY --chown=appuser:appuser gtfs_app/ ./gtfs_app/
 COPY --chown=appuser:appuser LA_Metro_System.geojson ./
 COPY --chown=appuser:appuser assets/ ./assets/
 

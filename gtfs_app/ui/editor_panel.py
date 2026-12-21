@@ -1,12 +1,12 @@
 import pandas as pd
 from nicegui import run, ui
 
-from gtfs_core import (cascade_frequencies_all, cascade_frequencies_band,
-                       cascade_stop_times_inter, cascade_stop_times_intra,
-                       gtfs_time_to_seconds, reload_single_table_from_bytes,
-                       sort_gtfs_filenames)
-from state import AppState
-from validator_component import render_validator_section
+from gtfs_app.core.common import parse_time_sec
+from gtfs_app.core.editing import (cascade_frequencies_all, cascade_frequencies_band, cascade_stop_times_inter,
+                                   cascade_stop_times_intra)
+from gtfs_app.core.feed_io import reload_single_table_from_bytes, sort_gtfs_filenames
+from gtfs_app.state import AppState
+from gtfs_app.ui.validator_panel import render_validator_section
 
 EDITOR_PAGE_SIZE = 1000
 
@@ -426,7 +426,7 @@ class FeedEditorPanel:
                 else:
                     matching["_seq"] = pd.to_numeric(matching["stop_sequence"], errors="coerce").fillna(0)
                     first_stops = matching.sort_values(["trip_id", "_seq"]).groupby("trip_id").first().reset_index()
-                    first_stops["start_sec"] = first_stops["departure_time"].apply(gtfs_time_to_seconds)
+                    first_stops["start_sec"] = first_stops["departure_time"].apply(lambda t: parse_time_sec(t) or 0)
                     first_stops = first_stops.sort_values("start_sec").reset_index(drop=True)
 
                     ordered_trips = first_stops["trip_id"].tolist()
@@ -515,7 +515,7 @@ class FeedEditorPanel:
                 cur_df = feed.tables["frequencies.txt"]
                 chosen_trip = freq_state["trip"]
                 bands = cur_df[cur_df["trip_id"] == chosen_trip].copy()
-                bands["start_sec"] = bands["start_time"].apply(gtfs_time_to_seconds)
+                bands["start_sec"] = bands["start_time"].apply(lambda t: parse_time_sec(t) or 0)
                 bands = bands.sort_values("start_sec").reset_index(drop=True)
                 bands["hw_min"] = pd.to_numeric(bands["headway_secs"], errors="coerce").fillna(0) / 60.0
 

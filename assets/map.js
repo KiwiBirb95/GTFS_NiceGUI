@@ -1,6 +1,3 @@
-const GTFS_MAP_STYLE_LIGHT = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
-const GTFS_MAP_STYLE_DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
-
 window._gtfsDeck = null;
 window._gtfsMapPayload = null;
 window._gtfsHighlighted = null;
@@ -129,15 +126,6 @@ window._setGtfsHover = function(nextHover, clearOnlySource) {
     window._gtfsHover = nextHover;
     window._syncLayerPanelHoverHighlight();
     window._renderGtfsDeckLayers(false);
-};
-
-window._escGtfsHtml = function(str) {
-    return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
 };
 
 window._getLayerState = function(feedName) {
@@ -533,8 +521,8 @@ window._renderLayerPanel = function() {
                 const isActive = f.feed === activeFeed.feed;
                 const dotColor = f.feed === 'Feed A' ? '#2563EB' : '#EA580C';
                 return (
-                    '<button type="button" class="gtfs-lp-tab ' + (isActive ? 'active' : '') + '" data-lp-action="switch-feed" data-feed="' + window._escGtfsHtml(f.feed) + '">' +
-                    '<span class="gtfs-lp-tab-left"><span class="gtfs-lp-dot" style="background:' + dotColor + ';"></span><span>' + window._escGtfsHtml(f.feed) + '</span></span>' +
+                    '<button type="button" class="gtfs-lp-tab ' + (isActive ? 'active' : '') + '" data-lp-action="switch-feed" data-feed="' + window.gtfsMapCommon.escapeHtml(f.feed) + '">' +
+                    '<span class="gtfs-lp-tab-left"><span class="gtfs-lp-dot" style="background:' + dotColor + ';"></span><span>' + window.gtfsMapCommon.escapeHtml(f.feed) + '</span></span>' +
                     '<span style="font-variant-numeric:tabular-nums;">' + visCnt + '/' + allIds.length + '</span>' +
                     '</button>'
                 );
@@ -569,7 +557,7 @@ window._renderLayerPanel = function() {
         if (st.soloKey) {
             soloEl.style.display = 'flex';
             soloEl.innerHTML =
-                '<span class="gtfs-lp-solo-label">Solo: ' + window._escGtfsHtml(st.soloLabel) + '</span>' +
+                '<span class="gtfs-lp-solo-label">Solo: ' + window.gtfsMapCommon.escapeHtml(st.soloLabel) + '</span>' +
                 '<button type="button" class="gtfs-lp-btn" data-lp-action="restore-solo">Restore</button>';
         } else {
             soloEl.style.display = 'none';
@@ -607,9 +595,9 @@ window._renderLayerPanel = function() {
         const swatchBg = 'rgb(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ')';
         const rSoloActive = st.soloKey === 'route:' + r.key;
         const rHlActive = hl && hl.feed === activeFeed.feed && hl.route_key === r.key;
-        const escFeed = window._escGtfsHtml(activeFeed.feed);
-        const escRKey = window._escGtfsHtml(r.key);
-        const rShapeJson = window._escGtfsHtml(JSON.stringify(rShapes.map(s => s.shape_id)));
+        const escFeed = window.gtfsMapCommon.escapeHtml(activeFeed.feed);
+        const escRKey = window.gtfsMapCommon.escapeHtml(r.key);
+        const rShapeJson = window.gtfsMapCommon.escapeHtml(JSON.stringify(rShapes.map(s => s.shape_id)));
 
         htmlParts.push(
             '<div class="gtfs-lp-route-row ' + (rHlActive ? 'gtfs-lp-active' : '') + '"' +
@@ -622,8 +610,8 @@ window._renderLayerPanel = function() {
                 '</button>' +
                 '<input type="checkbox" class="gtfs-lp-chk" data-lp-check="route" data-route-key="' + escRKey + '"' + (rAllChecked ? ' checked' : '') + ' />' +
                 '<span class="gtfs-lp-swatch" style="background:' + swatchBg + ';"></span>' +
-                '<div class="gtfs-lp-label-col" data-lp-action="focus-route" data-route-key="' + escRKey + '" title="' + window._escGtfsHtml(r.label) + '">' +
-                    '<span class="gtfs-lp-title">' + window._escGtfsHtml(r.label) + '</span>' +
+                '<div class="gtfs-lp-label-col" data-lp-action="focus-route" data-route-key="' + escRKey + '" title="' + window.gtfsMapCommon.escapeHtml(r.label) + '">' +
+                    '<span class="gtfs-lp-title">' + window.gtfsMapCommon.escapeHtml(r.label) + '</span>' +
                 '</div>' +
                 '<span class="gtfs-lp-badge">' + rVis + '/' + rShapes.length + '</span>' +
                 '<div class="gtfs-lp-actions">' +
@@ -636,11 +624,11 @@ window._renderLayerPanel = function() {
         if (isExpanded) {
             for (const sh of shapes) {
                 const sid = sh.shape_id;
-                const escSid = window._escGtfsHtml(sid);
+                const escSid = window.gtfsMapCommon.escapeHtml(sid);
                 const shChecked = !st.hidden.has(sid);
                 const shSoloActive = st.soloKey === 'shape:' + sid;
                 const shHlActive = hl && hl.feed === activeFeed.feed && hl.shape_id === sid;
-                const shJson = window._escGtfsHtml(JSON.stringify([sid]));
+                const shJson = window.gtfsMapCommon.escapeHtml(JSON.stringify([sid]));
                 const subBits = [];
                 if (sh.direction) subBits.push('Dir ' + sh.direction);
                 if (sh.headsign) subBits.push(sh.headsign);
@@ -655,9 +643,9 @@ window._renderLayerPanel = function() {
                     ' data-hover-key="shape:' + escSid + '"' +
                     ' data-hover-shapes="' + shJson + '">' +
                         '<input type="checkbox" class="gtfs-lp-chk" data-lp-check="shape" data-shape-id="' + escSid + '"' + (shChecked ? ' checked' : '') + ' />' +
-                        '<div class="gtfs-lp-label-col" data-lp-action="zoom-shape" data-route-key="' + escRKey + '" data-shape-id="' + escSid + '" title="' + escSid + ' — ' + window._escGtfsHtml(subText) + '">' +
+                        '<div class="gtfs-lp-label-col" data-lp-action="zoom-shape" data-route-key="' + escRKey + '" data-shape-id="' + escSid + '" title="' + escSid + ' — ' + window.gtfsMapCommon.escapeHtml(subText) + '">' +
                             '<span class="gtfs-lp-title">' + escSid + '</span>' +
-                            '<span class="gtfs-lp-sub">' + window._escGtfsHtml(subText) + '</span>' +
+                            '<span class="gtfs-lp-sub">' + window.gtfsMapCommon.escapeHtml(subText) + '</span>' +
                         '</div>' +
                         '<div class="gtfs-lp-actions">' +
                             '<button type="button" class="gtfs-lp-icon-btn ' + (shSoloActive ? 'solo-active' : '') + '" data-lp-action="solo-shape" data-shape-id="' + escSid + '" title="Solo Shape">' + soloIconSvg + '</button>' +
@@ -678,68 +666,17 @@ window._renderLayerPanel = function() {
 };
 
 window.zoomToGtfsBbox = function(bbox) {
-    if (!bbox || bbox.length < 4 || !window._gtfsDeck) return;
-    const [minLon, minLat, maxLon, maxLat] = bbox;
-    const centerLon = (minLon + maxLon) / 2;
-    const centerLat = (minLat + maxLat) / 2;
-    const container = document.getElementById('gtfs-map-container');
-    const w = (container && container.clientWidth) ? container.clientWidth : 800;
-    const h = (container && container.clientHeight) ? container.clientHeight : 600;
-    const latRad = (lat) => {
-        const sin = Math.sin((Math.max(-85, Math.min(85, lat)) * Math.PI) / 180);
-        return Math.log((1 + sin) / (1 - sin)) / 2;
-    };
-    const lonFrac = Math.abs(maxLon - minLon) / 360;
-    const latFrac = Math.abs(latRad(maxLat) - latRad(minLat)) / (2 * Math.PI);
-    const pad = 0.78;
-    let zoom = 13.5;
-    if (lonFrac > 1e-6 || latFrac > 1e-6) {
-        const zLon = lonFrac > 1e-6 ? Math.log2((w * pad) / (512 * lonFrac)) : 16;
-        const zLat = latFrac > 1e-6 ? Math.log2((h * pad) / (512 * latFrac)) : 16;
-        zoom = Math.max(4, Math.min(16, Math.min(zLon, zLat)));
-    }
-    window._gtfsDeck.setProps({
-        initialViewState: {
-            longitude: centerLon,
-            latitude: centerLat,
-            zoom: zoom,
-            pitch: 0,
-            transitionDuration: 450,
-            _ts: Date.now(),
-        },
-    });
+    window.gtfsMapCommon.zoomToBbox(window._gtfsDeck, 'gtfs-map-container', bbox, 450);
 };
 
 window.recenterGtfsVisible = function() {
     const payload = window._gtfsMapPayload;
     if (!payload || !window._gtfsDeck) return;
-    let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
-    let found = false;
-    for (const f of (payload.feeds || [])) {
+    const bboxes = (payload.feeds || []).flatMap(f => {
         const st = window._getLayerState(f.feed);
-        for (const p of (f.paths || [])) {
-            if (st.hidden.has(p.shape_id_str) || !p.bbox) continue;
-            found = true;
-            minLon = Math.min(minLon, p.bbox[0]);
-            minLat = Math.min(minLat, p.bbox[1]);
-            maxLon = Math.max(maxLon, p.bbox[2]);
-            maxLat = Math.max(maxLat, p.bbox[3]);
-        }
-    }
-    if (found) {
-        window.zoomToGtfsBbox([minLon, minLat, maxLon, maxLat]);
-    } else {
-        window._gtfsDeck.setProps({
-            initialViewState: {
-                longitude: payload.center_lon ?? -118.2437,
-                latitude: payload.center_lat ?? 34.0522,
-                zoom: payload.zoom ?? 10,
-                pitch: 0,
-                transitionDuration: 400,
-                _ts: Date.now(),
-            },
-        });
-    }
+        return (f.paths || []).filter(p => !st.hidden.has(p.shape_id_str)).map(p => p.bbox);
+    });
+    window.gtfsMapCommon.recenter(window._gtfsDeck, 'gtfs-map-container', bboxes, payload, 450);
 };
 
 window.toggleGtfsLayerPanel = function(forceOpen) {
@@ -777,8 +714,8 @@ window._renderGtfsDeckLayers = function(recenter) {
             if (hl) {
                 badge.style.display = 'flex';
                 badge.innerHTML =
-                    '<span><b>Highlighted:</b> ' + window._escGtfsHtml(hl.route_name) +
-                    ' (' + window._escGtfsHtml(hl.shape_id) + ' &mdash; ' + window._escGtfsHtml(hl.feed) + ')</span>' +
+                    '<span><b>Highlighted:</b> ' + window.gtfsMapCommon.escapeHtml(hl.route_name) +
+                    ' (' + window.gtfsMapCommon.escapeHtml(hl.shape_id) + ' &mdash; ' + window.gtfsMapCommon.escapeHtml(hl.feed) + ')</span>' +
                     '<button type="button" class="gtfs-hl-btn" data-hl-action="solo-route">Solo Route</button>' +
                     '<button type="button" class="gtfs-hl-btn" data-hl-action="solo-shape">Solo Shape</button>' +
                     '<button type="button" class="gtfs-hl-btn" data-hl-action="hide-shape">Hide</button>' +
@@ -982,7 +919,7 @@ window._renderGtfsDeckLayers = function(recenter) {
         window._gtfsDeck = new deck.DeckGL({
             container: container,
             map: maplibregl,
-            mapStyle: isDark ? GTFS_MAP_STYLE_DARK : GTFS_MAP_STYLE_LIGHT,
+            mapStyle: window.gtfsMapCommon.mapStyle(isDark),
             initialViewState: viewState,
             controller: true,
             layers: layers,
@@ -1081,7 +1018,7 @@ window.setGtfsMapTheme = function(isDark) {
     if (window._gtfsDeck) {
         if (changed) {
             window._gtfsDeck.setProps({
-                mapStyle: nextDark ? GTFS_MAP_STYLE_DARK : GTFS_MAP_STYLE_LIGHT,
+                mapStyle: window.gtfsMapCommon.mapStyle(nextDark),
             });
         }
         if (window._gtfsMapPayload) {
@@ -1091,34 +1028,7 @@ window.setGtfsMapTheme = function(isDark) {
 };
 
 window.resizeGtfsMap = function() {
-    requestAnimationFrame(() => {
-        try {
-            window.dispatchEvent(new Event('resize'));
-        } catch (e) {}
-        try {
-            window._gtfsDeck?.getMapboxMap?.()?.resize?.();
-        } catch (e) {}
-        try {
-            window._gtfsDeck?.redraw?.(true);
-        } catch (e) {}
-    });
-};
-
-window._fetchJsonWithRetry = async function(url, signal, retries = 1) {
-    let lastErr = null;
-    for (let attempt = 0; attempt <= retries; attempt++) {
-        try {
-            const resp = await fetch(url, { signal });
-            if (!resp.ok) {
-                throw new Error('HTTP ' + resp.status);
-            }
-            return await resp.json();
-        } catch (err) {
-            if (err && err.name === 'AbortError') throw err;
-            lastErr = err;
-        }
-    }
-    throw lastErr || new Error('Fetch failed');
+    window.gtfsMapCommon.resizeDeck(() => window._gtfsDeck);
 };
 
 window.syncGtfsMap = async function(spec) {
@@ -1151,7 +1061,7 @@ window.syncGtfsMap = async function(spec) {
             if (!cached || cached.ver !== fSpec.ver) {
                 const url = '/api/gtfs-map/' + spec.session_id + '/' + pfx + '?v=' + fSpec.ver;
                 tasks.push(
-                    window._fetchJsonWithRetry(url, controller.signal, 1).then(feedData => {
+                    window.gtfsMapCommon.fetchJson(url, controller.signal).then(feedData => {
                         if (feedData && feedData.stops) {
                             for (const s of feedData.stops) {
                                 s._feed = feedData.feed || '';
@@ -1164,12 +1074,8 @@ window.syncGtfsMap = async function(spec) {
             }
         }
 
-        if (spec.show_rail_ref && window._gtfsRailGeojson === undefined) {
-            tasks.push(
-                window._fetchJsonWithRetry('/api/gtfs-map/metro-reference', controller.signal, 1).then(railData => {
-                    window._gtfsRailGeojson = railData || null;
-                })
-            );
+        if (spec.show_rail_ref) {
+            tasks.push(window.gtfsMapCommon.loadRailReference(controller.signal));
         }
 
         if (tasks.length > 0) {
@@ -1215,20 +1121,5 @@ window.syncGtfsMap = async function(spec) {
     } catch (err) {
         if (err && err.name === 'AbortError') return;
         console.error('Failed to sync GTFS map:', err);
-    }
-};
-
-window.refreshGtfsMap = async function(sessionId, recenter, clearHighlight) {
-    try {
-        if (clearHighlight) window._gtfsHighlighted = null;
-        window._gtfsHover = null;
-        const resp = await fetch('/api/gtfs-map/' + sessionId + '?t=' + Date.now());
-        if (!resp.ok) return;
-        window._gtfsMapPayload = await resp.json();
-        window._syncLayerStateWithPayload(window._gtfsMapPayload);
-        window._renderLayerPanel();
-        window._renderGtfsDeckLayers(recenter);
-    } catch (err) {
-        console.error('Failed to refresh GTFS map:', err);
     }
 };

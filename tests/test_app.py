@@ -4,8 +4,8 @@ import time
 from nicegui import ui
 
 from conftest import make_zip
-from guardrails import IDLE_TIMEOUT_SEC, evict_idle_sessions
-from state import SESSIONS
+from gtfs_app.guardrails import IDLE_TIMEOUT_SEC, evict_idle_sessions
+from gtfs_app.state import SESSIONS
 
 
 async def upload(user, name: str, data: bytes):
@@ -73,3 +73,29 @@ async def test_visitors_cannot_choose_the_validator_jar(user, small_feed_zip):
     user.find("Editors").click()
     await user.should_see("Run Validation", retries=20)
     await user.should_not_see("JAR Path")
+
+
+async def test_edit_undo_and_clear_refresh_the_page(user, small_feed_zip):
+    state = await open_page(user)
+    await upload(user, "good.zip", small_feed_zip)
+    await user.should_see("(Expired)", retries=20)
+    calendar_url = f"/api/schedule/{state.session_id}/feed_a/calendar"
+    assert (await user.http_client.get(calendar_url)).json()["end_date"] == "2026-01-11"
+
+    edited = state.feed_a.tables["calendar.txt"].assign(end_date="20991231")
+    with user:
+        state.record_change("feed_a", "calendar.txt", "Extended service", edited, silent_editor=True)
+    await user.should_see("(Active)", retries=20)
+    assert (await user.http_client.get(calendar_url)).json()["end_date"] != "2026-01-11"
+
+    with user:
+        state.undo("feed_a")
+    await user.should_see("(Expired)", retries=20)
+    assert (await user.http_client.get(calendar_url)).json()["end_date"] == "2026-01-11"
+
+    map_version = state.feed_a.spatial_version
+    with user:
+        state.record_change(
+            "feed_a", "stops.txt", "Moved", state.feed_a.tables["stops.txt"].assign(stop_lat="34.5"), silent_editor=True
+        )
+    assert state.feed_a.spatial_version == map_version + 1

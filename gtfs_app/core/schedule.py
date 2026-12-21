@@ -1,24 +1,23 @@
+"""Service calendar, QA checks and the daily trip timeline."""
 import json
-import logging
 import math
-import re
 import statistics
 from datetime import date, datetime, timedelta
 from typing import Any
 
 import duckdb
 import pandas as pd
-from nicegui import ui
 
-from state import AppState, FeedState
-
-logger = logging.getLogger(__name__)
+from gtfs_app.core.common import (clean_series, column_list, hex_digits, natural_sort_key, parse_gtfs_date,
+                                  parse_time_sec, route_label)
+from gtfs_app.state import FeedState
 
 _MAX_CALENDAR_SPAN_DAYS = 730
 _AUTO_EXPAND_MAX_TRIPS = 600
 _DEFAULT_SELECTED_ROUTES = 5
 _MAX_SELECTED_ROUTES = 20
 _MAX_FREQ_DEPARTURES_PER_TRIP = 1500  # ~1 per minute over a 25h service day
+
 
 _FALLBACK_ROUTE_PALETTE = [
     "#2563EB",
@@ -33,6 +32,7 @@ _FALLBACK_ROUTE_PALETTE = [
     "#DB2777",
 ]
 
+
 _DOW_COLS = [
     "monday",
     "tuesday",
@@ -44,44 +44,6 @@ _DOW_COLS = [
 ]
 
 
-def _clean_series(s: pd.Series) -> pd.Series:
-    return s.fillna("").astype(str).str.strip()
-
-
-def _natural_sort_key(text: str):
-    return [
-        (0, int(part)) if part.isdigit() else (1, part.lower())
-        for part in re.split(r"(\d+)", str(text or ""))
-        if part
-    ]
-
-
-def _parse_gtfs_date_obj(val: Any) -> date | None:
-    s = str(val or "").strip()
-    if len(s) != 8 or not s.isdigit():
-        return None
-    try:
-        return datetime.strptime(s, "%Y%m%d").date()
-    except ValueError:
-        return None
-
-
-def _parse_gtfs_time_sec(val: Any) -> int | None:
-    s = str(val or "").strip()
-    if ":" not in s:
-        return None
-    parts = s.split(":")
-    try:
-        h = int(parts[0])
-        m = int(parts[1]) if len(parts) > 1 and parts[1] != "" else 0
-        sec = int(parts[2]) if len(parts) > 2 and parts[2] != "" else 0
-    except ValueError:
-        return None
-    if h < 0 or m < 0 or m >= 60 or sec < 0 or sec >= 60:
-        return None
-    return h * 3600 + m * 60 + sec
-
-
 def _format_gtfs_time(sec: int) -> str:
     sec = max(0, int(sec))
     h = sec // 3600
@@ -90,9 +52,9 @@ def _format_gtfs_time(sec: int) -> str:
 
 
 def _norm_hex_color(raw: Any, fallback_idx: int) -> str:
-    s = str(raw or "").strip().lstrip("#")
-    if len(s) == 6 and all(c in "0123456789abcdefABCDEF" for c in s):
-        return f"#{s.upper()}"
+    digits = hex_digits(raw)
+    if digits:
+        return f"#{digits}"
     return _FALLBACK_ROUTE_PALETTE[fallback_idx % len(_FALLBACK_ROUTE_PALETTE)]
 
 
@@ -173,15 +135,15 @@ def _frequency_departures(freq_df: pd.DataFrame | None) -> dict[str, list[int]]:
 
     departures: dict[str, list[int]] = {}
     for tid, st_s, en_s, hw_s in zip(
-        _clean_series(freq_df["trip_id"]).tolist(),
-        _clean_series(freq_df["start_time"]).tolist(),
-        _clean_series(freq_df["end_time"]).tolist(),
-        _clean_series(freq_df["headway_secs"]).tolist(),
+        clean_series(freq_df["trip_id"]).tolist(),
+        clean_series(freq_df["start_time"]).tolist(),
+        clean_series(freq_df["end_time"]).tolist(),
+        clean_series(freq_df["headway_secs"]).tolist(),
     ):
         if not tid:
             continue
-        st = _parse_gtfs_time_sec(st_s)
-        en = _parse_gtfs_time_sec(en_s)
+        st = parse_time_sec(st_s)
+        en = parse_time_sec(en_s)
         try:
             hw = int(float(hw_s))
         except (ValueError, OverflowError):
@@ -234,9 +196,9 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
 
     freq_counts = _compute_frequency_trip_counts(tables)
 
-    tr_sids = _clean_series(tr["service_id"]).tolist()
-    tr_rids = _clean_series(tr["route_id"]).tolist()
-    tr_tids = _clean_series(tr["trip_id"]).tolist() if "trip_id" in tr.columns else [""] * len(tr)
+    tr_sids = clean_series(tr["service_id"]).tolist()
+    tr_rids = clean_series(tr["route_id"]).tolist()
+    tr_tids = column_list(tr, "trip_id")
 
     svc_trips: dict[str, int] = {}
     svc_routes: dict[str, set[str]] = {}
@@ -272,18 +234,18 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
     max_date: date | None = None
 
     if has_cal_table and cal_df is not None:
-        sids = _clean_series(cal_df["service_id"]).tolist()
-        starts = _clean_series(cal_df["start_date"]).tolist()
-        ends = _clean_series(cal_df["end_date"]).tolist()
+        sids = clean_series(cal_df["service_id"]).tolist()
+        starts = clean_series(cal_df["start_date"]).tolist()
+        ends = clean_series(cal_df["end_date"]).tolist()
         dow_lists = [
-            _clean_series(cal_df[col]).tolist() if col in cal_df.columns else ["0"] * len(cal_df)
+            column_list(cal_df, col, "0")
             for col in _DOW_COLS
         ]
         for idx, (sid, st_s, en_s) in enumerate(zip(sids, starts, ends)):
             if not sid:
                 continue
-            sd = _parse_gtfs_date_obj(st_s)
-            ed = _parse_gtfs_date_obj(en_s)
+            sd = parse_gtfs_date(st_s)
+            ed = parse_gtfs_date(en_s)
             if sd is None or ed is None or sd > ed:
                 continue
             dows = tuple(dow_lists[d_idx][idx] == "1" for d_idx in range(7))
@@ -296,13 +258,13 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
     exc_add: dict[date, set[str]] = {}
     exc_rem: dict[date, set[str]] = {}
     if has_cd_table and cal_dates_df is not None:
-        cd_sids = _clean_series(cal_dates_df["service_id"]).tolist()
-        cd_dates = _clean_series(cal_dates_df["date"]).tolist()
-        cd_types = _clean_series(cal_dates_df["exception_type"]).tolist()
+        cd_sids = clean_series(cal_dates_df["service_id"]).tolist()
+        cd_dates = clean_series(cal_dates_df["date"]).tolist()
+        cd_types = clean_series(cal_dates_df["exception_type"]).tolist()
         for sid, d_s, etype in zip(cd_sids, cd_dates, cd_types):
             if not sid:
                 continue
-            dt = _parse_gtfs_date_obj(d_s)
+            dt = parse_gtfs_date(d_s)
             if dt is None:
                 continue
             if etype == "1":
@@ -333,14 +295,14 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
     holidays_by_date = _get_us_holidays_for_years(list(range(min_date.year, max_date.year + 1)))
 
     # Build full route catalog for "Paused today" detection in Day Timeline
-    all_rids = sorted({rid for rset in svc_routes.values() for rid in rset}, key=_natural_sort_key)
+    all_rids = sorted({rid for rset in svc_routes.values() for rid in rset}, key=natural_sort_key)
     ro_meta_lookup: dict[str, dict[str, Any]] = {}
     ro_df = tables.get("routes.txt")
     if ro_df is not None and not ro_df.empty and "route_id" in ro_df.columns:
-        r_ids = _clean_series(ro_df["route_id"]).tolist()
-        r_sns = _clean_series(ro_df["route_short_name"]).tolist() if "route_short_name" in ro_df.columns else [""] * len(ro_df)
-        r_lns = _clean_series(ro_df["route_long_name"]).tolist() if "route_long_name" in ro_df.columns else [""] * len(ro_df)
-        r_cols = _clean_series(ro_df["route_color"]).tolist() if "route_color" in ro_df.columns else [""] * len(ro_df)
+        r_ids = clean_series(ro_df["route_id"]).tolist()
+        r_sns = column_list(ro_df, "route_short_name")
+        r_lns = column_list(ro_df, "route_long_name")
+        r_cols = column_list(ro_df, "route_color")
         for rid, sn, ln, col in zip(r_ids, r_sns, r_lns, r_cols):
             if rid and rid not in ro_meta_lookup:
                 ro_meta_lookup[rid] = {"sn": sn, "ln": ln, "col": col}
@@ -350,10 +312,7 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
         meta = ro_meta_lookup.get(rid, {})
         sn = meta.get("sn", "")
         ln = meta.get("ln", "")
-        if sn and ln and sn != ln:
-            label = f"{sn} — {ln}"
-        else:
-            label = sn or ln or rid
+        label = route_label(sn, ln, rid)
         all_routes_meta.append(
             {
                 "route_id": rid,
@@ -363,7 +322,7 @@ def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str,
                 "color": _norm_hex_color(meta.get("col", ""), idx),
             }
         )
-    all_routes_meta.sort(key=lambda r: _natural_sort_key(r["short_name"] or r["label"]))
+    all_routes_meta.sort(key=lambda r: natural_sort_key(r["short_name"] or r["label"]))
 
     cur = min_date
     while cur <= max_date:
@@ -669,11 +628,11 @@ def build_trip_spans_df(tables: dict[str, pd.DataFrame] | None) -> pd.DataFrame:
     if ro_df is not None and not ro_df.empty and "route_id" in ro_df.columns:
         ro_clean = pd.DataFrame(
             {
-                "route_id": _clean_series(ro_df["route_id"]),
-                "route_short_name": _clean_series(ro_df["route_short_name"]) if "route_short_name" in ro_df.columns else "",
-                "route_long_name": _clean_series(ro_df["route_long_name"]) if "route_long_name" in ro_df.columns else "",
-                "route_color": _clean_series(ro_df["route_color"]) if "route_color" in ro_df.columns else "",
-                "route_type": _clean_series(ro_df["route_type"]) if "route_type" in ro_df.columns else "",
+                "route_id": clean_series(ro_df["route_id"]),
+                "route_short_name": clean_series(ro_df["route_short_name"]) if "route_short_name" in ro_df.columns else "",
+                "route_long_name": clean_series(ro_df["route_long_name"]) if "route_long_name" in ro_df.columns else "",
+                "route_color": clean_series(ro_df["route_color"]) if "route_color" in ro_df.columns else "",
+                "route_type": clean_series(ro_df["route_type"]) if "route_type" in ro_df.columns else "",
             }
         )
         ro_clean = ro_clean[ro_clean["route_id"].ne("")].drop_duplicates(subset=["route_id"], keep="first")
@@ -786,32 +745,12 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
     day_holiday = day_info.get("holiday") or cal.get("holidays_by_date", {}).get(date_str)
     all_routes_meta = cal.get("_all_routes_meta", [])
 
-    if spans_df.empty or not active_services:
-        return json.dumps(
-            {
-                "has_schedule": True,
-                "date": date_str,
-                "day_info": day_info,
-                "holiday": day_holiday,
-                "active_services": sorted(active_services),
-                "total_trips": 0,
-                "total_routes": 0,
-                "auto_expanded": True,
-                "selected_routes": [],
-                "min_sec": 0,
-                "max_sec": 86400,
-                "routes_summary": [],
-                "paused_routes": all_routes_meta,
-                "groups": [],
-            },
-            separators=(",", ":"),
-            allow_nan=False,
-        ).encode("utf-8")
-
-    sub_df = spans_df[spans_df["service_id"].isin(active_services)]
-    freq_df = feed.tables.get("frequencies.txt")
-    if freq_df is not None and not freq_df.empty and not sub_df.empty:
-        sub_df = _expand_frequency_rows_for_day(sub_df, freq_df)
+    if active_services:
+        sub_df = _expand_frequency_rows_for_day(
+            spans_df[spans_df["service_id"].isin(active_services)], feed.tables.get("frequencies.txt")
+        )
+    else:
+        sub_df = spans_df.iloc[:0]
 
     if sub_df.empty:
         return json.dumps(
@@ -842,10 +781,7 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
         first_row = grp.iloc[0]
         sn = str(first_row["route_short_name"] or "").strip()
         ln = str(first_row["route_long_name"] or "").strip()
-        if sn and ln and sn != ln:
-            label = f"{sn} — {ln}"
-        else:
-            label = sn or ln or str(rid)
+        label = route_label(sn, ln, str(rid))
         raw_color = str(first_row["route_color"] or "").strip()
         routes_summary.append(
             {
@@ -854,11 +790,7 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
                 "long_name": ln,
                 "label": label,
                 "color": _norm_hex_color(raw_color, idx),
-                "has_feed_color": bool(
-                    raw_color.lstrip("#")
-                    and len(raw_color.lstrip("#")) == 6
-                    and all(c in "0123456789abcdefABCDEF" for c in raw_color.lstrip("#"))
-                ),
+                "has_feed_color": hex_digits(raw_color) is not None,
                 "route_type": str(first_row["route_type"] or ""),
                 "trip_count": int(len(grp)),
                 "first_sec": int(grp["start_sec"].min()),
@@ -866,7 +798,7 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
             }
         )
 
-    routes_summary.sort(key=lambda r: _natural_sort_key(r["short_name"] or r["label"]))
+    routes_summary.sort(key=lambda r: natural_sort_key(r["short_name"] or r["label"]))
     # Assign deterministic fallback palette indices matching sorted order
     for s_idx, rs in enumerate(routes_summary):
         rs["fallback_color"] = _FALLBACK_ROUTE_PALETTE[s_idx % len(_FALLBACK_ROUTE_PALETTE)]
@@ -943,7 +875,7 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
             )
 
         subgroups: list[dict[str, Any]] = []
-        for bkey in sorted(dir_buckets.keys(), key=_natural_sort_key):
+        for bkey in sorted(dir_buckets.keys(), key=natural_sort_key):
             trips_list = dir_buckets[bkey]
             lanes = _pack_gantt_lanes(trips_list)
             # Pick most common headsign as readable subgroup label
@@ -1008,119 +940,57 @@ def get_schedule_day_json(feed: FeedState, date_str: str, routes_param: str = ""
     return json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
-class SchedulePanel:
-    """Dedicated Schedule tab showing Year Heatmap, Month Calendar, and Daily Route Timeline."""
+def get_gtfs_service_date_range(tables: dict[str, pd.DataFrame]):
+    if not tables:
+        return None
 
-    def __init__(self, state: AppState, on_open_feeds=None):
-        self.state = state
-        self.on_open_feeds = on_open_feeds
-        self.active_prefix: str = "feed_a"
-        self._last_rendered_key: tuple | None = None
+    all_dates = []
 
-        self.root = ui.card().classes("w-full app-card p-3 gap-2").props("flat bordered")
-        with self.root:
-            with ui.row().classes("w-full items-center justify-between gap-2 flex-wrap"):
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon("calendar_month", color="primary").classes("text-xl")
-                    ui.label("Service Calendar & Route Timeline").classes("text-base font-semibold")
+    if "calendar.txt" in tables and not tables["calendar.txt"].empty:
+        cal = tables["calendar.txt"]
+        for col in ["start_date", "end_date"]:
+            if col in cal.columns:
+                for val in pd.unique(cal[col].dropna()):
+                    dt = parse_gtfs_date(val)
+                    if dt:
+                        all_dates.append(dt)
 
-                self._feed_switch_row = ui.row().classes("items-center gap-2")
-                with self._feed_switch_row:
-                    self._feed_toggle = ui.toggle(
-                        {"feed_a": "Feed A", "feed_b": "Feed B"},
-                        value=self.active_prefix,
-                        on_change=lambda e: self._on_feed_toggle(e.value),
-                    ).props("dense no-caps unelevated toggle-color=primary")
-                    self._single_feed_pill = ui.label("").classes(
-                        "app-pill text-xs bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20"
-                    )
+    if "calendar_dates.txt" in tables and not tables["calendar_dates.txt"].empty:
+        cdates = tables["calendar_dates.txt"]
+        if "date" in cdates.columns:
+            valid_rows = cdates
+            if "exception_type" in cdates.columns:
+                added = cdates[cdates["exception_type"] != "2"]
+                if not added.empty:
+                    valid_rows = added
+            for val in pd.unique(valid_rows["date"].dropna()):
+                dt = parse_gtfs_date(val)
+                if dt:
+                    all_dates.append(dt)
 
-            self._empty_card = ui.column().classes("w-full items-center text-center py-10 gap-3")
-            with self._empty_card:
-                ui.icon("calendar_month", color="primary").classes("text-4xl opacity-80")
-                ui.label("Service Calendar & Route Timeline").classes("text-lg font-semibold")
-                ui.label(
-                    "Upload a GTFS ZIP archive in Feed A or Feed B to inspect the year-round service calendar, calendar_dates exceptions, and daily route trip timelines."
-                ).classes("text-sm text-slate-500 dark:text-slate-400 max-w-xl")
-                if self.on_open_feeds is not None:
-                    ui.button(
-                        "Open Feeds Bar",
-                        icon="folder_zip",
-                        color="primary",
-                        on_click=self.on_open_feeds,
-                    ).props("unelevated no-caps dense")
+    if not all_dates and "feed_info.txt" in tables and not tables["feed_info.txt"].empty:
+        finfo = tables["feed_info.txt"]
+        for col in ["feed_start_date", "feed_end_date"]:
+            if col in finfo.columns:
+                for val in pd.unique(finfo[col].dropna()):
+                    dt = parse_gtfs_date(val)
+                    if dt:
+                        all_dates.append(dt)
 
-            self._shell_container = ui.column().classes("w-full")
-            with self._shell_container:
-                ui.html(
-                    '<div id="gtfs-schedule-root" class="sched-root"></div>',
-                    sanitize=False,
-                ).classes("w-full")
+    if not all_dates:
+        return None
 
-        self.update_visibility()
+    min_dt = min(all_dates)
+    max_dt = max(all_dates)
+    now = date.today()
 
-    def _run_js(self, code: str):
-        client = self.root.client
-        if not client.is_deleted:
-            client.run_javascript(code)
+    if min_dt <= now <= max_dt:
+        status = "Active"
+    elif now < min_dt:
+        status = "Upcoming"
+    else:
+        status = "Expired"
 
-    def _resolve_active_prefix(self) -> str | None:
-        has_a = bool(self.state.feed_a.tables)
-        has_b = bool(self.state.feed_b.tables)
-        if not has_a and not has_b:
-            return None
-        if self.active_prefix == "feed_a" and has_a:
-            return "feed_a"
-        if self.active_prefix == "feed_b" and has_b:
-            return "feed_b"
-        return "feed_a" if has_a else "feed_b"
-
-    def update_visibility(self):
-        has_a = bool(self.state.feed_a.tables)
-        has_b = bool(self.state.feed_b.tables)
-        has_any = has_a or has_b
-        self._empty_card.visible = not has_any
-        self._shell_container.visible = has_any
-        self._feed_switch_row.visible = has_any
-        if not has_any:
-            return
-
-        resolved = self._resolve_active_prefix() or "feed_a"
-        self.active_prefix = resolved
-        both = has_a and has_b
-        self._feed_toggle.visible = both
-        if both and self._feed_toggle.value != resolved:
-            self._feed_toggle.value = resolved
-        self._single_feed_pill.visible = not both
-        if not both:
-            feed = self.state.get_feed(resolved)
-            self._single_feed_pill.text = f"{feed.label}: {feed.filename or 'Loaded'}"
-
-    def _on_feed_toggle(self, val: str | None):
-        if not val or val == self.active_prefix:
-            return
-        self.active_prefix = val
-        self._last_rendered_key = None
-        self.ensure_fresh()
-
-    def invalidate_cache(self, prefix: str | None = None):
-        if prefix is None or prefix == self.active_prefix:
-            self._last_rendered_key = None
-        self.update_visibility()
-
-    def ensure_fresh(self):
-        self.update_visibility()
-        resolved = self._resolve_active_prefix()
-        if resolved is None:
-            return
-        feed = self.state.get_feed(resolved)
-        key = (resolved, feed.schedule_version)
-        if self._last_rendered_key == key:
-            return
-        self._last_rendered_key = key
-        self._run_js(
-            f"window.loadGtfsSchedule && window.loadGtfsSchedule("
-            f"{json.dumps(self.state.session_id)}, "
-            f"{json.dumps(resolved)}, "
-            f"{int(feed.schedule_version)});"
-        )
+    fmt_start = f"{min_dt.strftime('%B')} {min_dt.day}, {min_dt.year}"
+    fmt_end = f"{max_dt.strftime('%B')} {max_dt.day}, {max_dt.year}"
+    return fmt_start, fmt_end, status

@@ -3,9 +3,9 @@ import json
 import pandas as pd
 import pytest
 
-import schedule_component as sc
-from gtfs_core import load_gtfs_tables_from_bytes
-from state import FeedState
+from gtfs_app.core import schedule as sc
+from gtfs_app.core.feed_io import load_gtfs_tables_from_bytes
+from gtfs_app.state import FeedState
 
 
 def freq(*windows):

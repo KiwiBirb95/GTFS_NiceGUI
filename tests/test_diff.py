@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from gtfs_core import compute_table_diff_duckdb
+from gtfs_app.core.diff import compute_table_diff_duckdb
 
 
 def test_statuses():

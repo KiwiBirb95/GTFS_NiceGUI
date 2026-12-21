@@ -1,8 +1,8 @@
 import pytest
 from conftest import make_zip
 
-from gtfs_core import (FeedLoadError, create_gtfs_zip_bytes, load_gtfs_tables_from_bytes,
-                       reload_single_table_from_bytes)
+from gtfs_app.core.feed_io import (FeedLoadError, create_gtfs_zip_bytes, load_gtfs_tables_from_bytes,
+                                   reload_single_table_from_bytes)
 
 
 def test_round_trip(small_feed_zip):

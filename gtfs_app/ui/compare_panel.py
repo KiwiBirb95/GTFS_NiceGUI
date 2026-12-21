@@ -3,10 +3,11 @@ import json
 import pandas as pd
 from nicegui import background_tasks, run, ui
 
-from gtfs_core import (GTFS_FALLBACK_KEYS, GTFS_PRIMARY_KEYS,
-                       build_text_diff_html, compute_table_diff_duckdb,
-                       sort_gtfs_filenames)
-from state import AppState
+from gtfs_app.core.diff import (GTFS_FALLBACK_KEYS, GTFS_PRIMARY_KEYS, build_text_diff_html,
+                                compute_table_diff_duckdb)
+from gtfs_app.core.feed_io import sort_gtfs_filenames
+from gtfs_app.state import AppState
+from gtfs_app.ui.common import empty_state, run_js
 
 PAGE_SIZE = 2000
 
@@ -114,7 +115,7 @@ class CrossFeedDiffPanel:
 
     def _sync_scroll_js(self, force_disable: bool = False):
         enabled = False if force_disable else (self.sync_scroll and self.active_tab == "grid")
-        self._run_js(f"window.setupGtfsDiffScrollSync({str(enabled).lower()});")
+        run_js(self.outer_container, f"window.setupGtfsDiffScrollSync({str(enabled).lower()});")
 
     async def ensure_fresh(self):
         if self.state.feed_a.tables and self.state.feed_b.tables:
@@ -324,28 +325,26 @@ class CrossFeedDiffPanel:
 
     def _render_empty_state(self, has_a: bool, has_b: bool):
         with ui.card().classes("w-full app-card p-8 items-center text-center gap-3").props("flat bordered"):
-            ui.icon("compare_arrows", color="primary").classes("text-4xl opacity-80")
-            ui.label("Cross-Feed Comparison").classes("text-lg font-semibold")
-            ui.label(
-                "Load both Feed A and Feed B GTFS archives to compare schema changes, added/removed records, and field-level diffs side by side."
-            ).classes("text-sm text-slate-500 dark:text-slate-400 max-w-xl")
-            with ui.row().classes("items-center gap-3 flex-wrap justify-center mt-1"):
-                for label, ok in [("Feed A", has_a), ("Feed B", has_b)]:
-                    cls = (
-                        "app-pill bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
-                        if ok
-                        else "app-pill bg-slate-500/10 text-slate-600 dark:text-slate-400 border border-[var(--app-border)]"
-                    )
-                    with ui.row().classes(f"items-center gap-1.5 {cls}"):
-                        ui.icon("check_circle" if ok else "radio_button_unchecked").classes("text-sm")
-                        ui.label(f"{label}: {'Loaded' if ok else 'Pending'}").classes("text-xs font-medium")
-            if self.on_open_feeds:
-                ui.button(
-                    "Open Feeds Bar",
-                    icon="folder_zip",
-                    color="primary",
-                    on_click=self.on_open_feeds,
-                ).props("unelevated no-caps dense").classes("mt-1")
+            def render_status():
+                with ui.row().classes("items-center gap-3 flex-wrap justify-center"):
+                    for label, ok in [("Feed A", has_a), ("Feed B", has_b)]:
+                        cls = (
+                            "app-pill bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
+                            if ok
+                            else "app-pill bg-slate-500/10 text-slate-600 dark:text-slate-400 border border-[var(--app-border)]"
+                        )
+                        with ui.row().classes(f"items-center gap-1.5 {cls}"):
+                            ui.icon("check_circle" if ok else "radio_button_unchecked").classes("text-sm")
+                            ui.label(f"{label}: {'Loaded' if ok else 'Pending'}").classes("text-xs font-medium")
+
+            empty_state(
+                "compare_arrows",
+                "Cross-Feed Comparison",
+                "Load both Feed A and Feed B GTFS archives to compare schema changes, added/removed records, "
+                "and field-level diffs side by side.",
+                self.on_open_feeds,
+                extra=render_status,
+            )
 
     def _autosize_columns(self):
         if self._grid_a is not None:
@@ -357,11 +356,6 @@ class CrossFeedDiffPanel:
         self.splitter_pct = 50.0
         if self._splitter is not None:
             self._splitter.value = 50.0
-
-    def _run_js(self, code: str):
-        client = self.outer_container.client
-        if not client.is_deleted:
-            client.run_javascript(code)
 
     def _on_subtab_change(self, e):
         self.active_tab = e.value

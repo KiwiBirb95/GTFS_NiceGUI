@@ -8,7 +8,7 @@ Interactive web workspace for inspecting, comparing, editing, and validating **G
 - **Cross-Feed Diff:** Side-by-side table and text comparison between Feed A and Feed B.
 - **AG-Grid Editors & History:** In-browser table editing with per-feed Undo/Redo history, column clearing, row add/delete, table reset, and modified ZIP export.
 - **MobilityData GTFS Validator:** Integrated validation runner (`gtfs-validator-8.0.1-cli.jar`) with HTML report viewing and console logs.
-- **Resource Guardrails (`guardrails.py`):** Container-aware RAM monitoring (`cgroup_v2`/`cgroup_v1`/`/proc/meminfo`), soft/hard memory pause thresholds, idle-session cleanup, upload size caps, and queued validator execution with live `/api/health` telemetry.
+- **Resource Guardrails (`gtfs_app/guardrails.py`):** Container-aware RAM monitoring (`cgroup_v2`/`cgroup_v1`/`/proc/meminfo`), soft/hard memory pause thresholds, idle-session cleanup, upload size caps, and queued validator execution with live `/api/health` telemetry.
 
 ---
 
@@ -49,6 +49,24 @@ Run these inside `~/gtfs-studio` on your Oracle Cloud VM (`161.153.23.69`):
 | **Clean up old unused Docker images** | `sudo docker image prune -f` |
 | **Check app memory & queue health** | `sudo docker exec gtfs-studio python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/api/health').read().decode())"` |
 | **Check bandwidth watchdog log** | `cat /var/log/gtfs-bandwidth-guard.log` |
+
+---
+
+## Code Layout
+
+```text
+main.py            entry point: port, host and ui.run()
+gtfs_app/
+  app.py           assembles static files, theme, routes, page and cleanup task
+  api.py           HTTP endpoints used by the page's JavaScript and downloads
+  state.py         per-tab session state and undo/redo history
+  guardrails.py    memory limits, idle cleanup, validator queue
+  paths.py         finds bundled files (source and PyInstaller)
+  core/            calculations only, no UI: loading, diffs, schedule, map data, validator
+  ui/              NiceGUI page and one module per panel
+assets/            JavaScript and CSS (map_common.js holds shared map helpers)
+tests/
+```
 
 ---
 
@@ -120,8 +138,8 @@ sudo crontab -l
 If your local network blocks outbound SSH port `22`, bundle the app from PowerShell and upload via **OCI Cloud Shell**:
 
 ```powershell
-$files = (Get-ChildItem -File -Filter *.py).Name + @("LA_Metro_System.geojson","requirements.txt","Dockerfile",".dockerignore","Caddyfile","docker-compose.yml","assets","deploy")
-tar -czf gtfs-deploy.tar.gz $files
+$files = @("main.py","gtfs_app","LA_Metro_System.geojson","requirements.txt","Dockerfile",".dockerignore","Caddyfile","docker-compose.yml","assets","deploy")
+tar --exclude=__pycache__ -czf gtfs-deploy.tar.gz $files
 ```
 
 Upload `gtfs-deploy.tar.gz` (and your `.key`) in OCI Cloud Shell, then deploy to the VM:
