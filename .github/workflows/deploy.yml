@@ -1,24 +1,44 @@
-name: Deploy to OCI
+name: Test and deploy to OCI
 
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch: # Adds a manual "Run workflow" button in GitHub Actions
 
-concurrency:
-  group: deploy-oci
-  cancel-in-progress: false
-
 jobs:
-  deploy:
+  test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Python syntax check
-        run: python3 -m py_compile *.py
+      - name: Set up Python (same version as the Dockerfile)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
 
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Python syntax check
+        run: python -m py_compile *.py
+
+      - name: Run tests
+        run: python -m pytest
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-oci
+      cancel-in-progress: false
+    steps:
       - name: Deploy to OCI VM
         env:
           OCI_HOST: ${{ secrets.OCI_HOST }}

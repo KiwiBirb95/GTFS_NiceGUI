@@ -18,6 +18,7 @@ _MAX_CALENDAR_SPAN_DAYS = 730
 _AUTO_EXPAND_MAX_TRIPS = 600
 _DEFAULT_SELECTED_ROUTES = 5
 _MAX_SELECTED_ROUTES = 20
+_MAX_FREQ_DEPARTURES_PER_TRIP = 1500  # ~1 per minute over a 25h service day
 
 _FALLBACK_ROUTE_PALETTE = [
     "#2563EB",
@@ -159,34 +160,43 @@ def _get_us_holidays_for_years(years: list[int]) -> dict[str, dict[str, str]]:
     return {k: v for k, v in holidays.items() if int(k[:4]) in target_years}
 
 
-def _compute_frequency_trip_counts(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
-    """Return expanded daily trip multiplier per trip_id for frequency-based trips."""
-    freq_df = tables.get("frequencies.txt")
+def _frequency_departures(freq_df: pd.DataFrame | None) -> dict[str, list[int]]:
+    """Return every departure (seconds) per frequency-based trip_id.
+
+    end_time is exclusive: it is when the headway changes or service stops, so back-to-back windows
+    do not both count the trip on their shared boundary.
+    """
     if freq_df is None or freq_df.empty:
         return {}
     if not {"trip_id", "start_time", "end_time", "headway_secs"}.issubset(freq_df.columns):
         return {}
 
-    counts: dict[str, int] = {}
-    tids = _clean_series(freq_df["trip_id"]).tolist()
-    starts = _clean_series(freq_df["start_time"]).tolist()
-    ends = _clean_series(freq_df["end_time"]).tolist()
-    headways = _clean_series(freq_df["headway_secs"]).tolist()
-
-    for tid, st_s, en_s, hw_s in zip(tids, starts, ends, headways):
+    departures: dict[str, list[int]] = {}
+    for tid, st_s, en_s, hw_s in zip(
+        _clean_series(freq_df["trip_id"]).tolist(),
+        _clean_series(freq_df["start_time"]).tolist(),
+        _clean_series(freq_df["end_time"]).tolist(),
+        _clean_series(freq_df["headway_secs"]).tolist(),
+    ):
         if not tid:
             continue
         st = _parse_gtfs_time_sec(st_s)
         en = _parse_gtfs_time_sec(en_s)
         try:
             hw = int(float(hw_s))
-        except ValueError:
+        except (ValueError, OverflowError):
             hw = 0
-        if st is None or en is None or hw <= 0 or en < st:
+        if st is None or en is None or hw <= 0 or en <= st:
             continue
-        n_inst = ((en - st) // hw) + 1
-        counts[tid] = counts.get(tid, 0) + max(1, min(n_inst, 500))
-    return counts
+        trip_deps = departures.setdefault(tid, [])
+        room = _MAX_FREQ_DEPARTURES_PER_TRIP - len(trip_deps)
+        trip_deps.extend(range(st, en, hw)[:room])
+    return departures
+
+
+def _compute_frequency_trip_counts(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
+    """Return expanded daily trip multiplier per trip_id for frequency-based trips."""
+    return {tid: len(deps) for tid, deps in _frequency_departures(tables.get("frequencies.txt")).items()}
 
 
 def build_schedule_calendar(tables: dict[str, pd.DataFrame] | None) -> dict[str, Any]:
@@ -711,30 +721,9 @@ def _expand_frequency_rows_for_day(
     sub_df: pd.DataFrame, freq_df: pd.DataFrame | None
 ) -> pd.DataFrame:
     """Expand frequency-based trip templates into concrete start/end bars for timeline rendering."""
-    if freq_df is None or freq_df.empty or sub_df.empty:
+    if sub_df.empty:
         return sub_df
-    if not {"trip_id", "start_time", "end_time", "headway_secs"}.issubset(freq_df.columns):
-        return sub_df
-
-    freq_map: dict[str, list[tuple[int, int, int]]] = {}
-    for tid, st_s, en_s, hw_s in zip(
-        _clean_series(freq_df["trip_id"]).tolist(),
-        _clean_series(freq_df["start_time"]).tolist(),
-        _clean_series(freq_df["end_time"]).tolist(),
-        _clean_series(freq_df["headway_secs"]).tolist(),
-    ):
-        if not tid:
-            continue
-        st = _parse_gtfs_time_sec(st_s)
-        en = _parse_gtfs_time_sec(en_s)
-        try:
-            hw = int(float(hw_s))
-        except ValueError:
-            hw = 0
-        if st is None or en is None or hw <= 0 or en < st:
-            continue
-        freq_map.setdefault(tid, []).append((st, en, hw))
-
+    freq_map = _frequency_departures(freq_df)
     if not freq_map:
         return sub_df
 
@@ -747,18 +736,12 @@ def _expand_frequency_rows_for_day(
     expanded_records: list[dict[str, Any]] = []
     for rec in sub_df.loc[has_freq_mask].to_dict(orient="records"):
         dur = max(60, int(rec["end_sec"]) - int(rec["start_sec"]))
-        windows = freq_map.get(rec["trip_id"], [])
-        count_for_trip = 0
-        for wst, wen, hw in windows:
-            t_cur = wst
-            while t_cur <= wen and count_for_trip < 250:
-                new_rec = dict(rec)
-                new_rec["start_sec"] = t_cur
-                new_rec["end_sec"] = t_cur + dur
-                new_rec["trip_id"] = f"{rec['trip_id']}@{_format_gtfs_time(t_cur)}"
-                expanded_records.append(new_rec)
-                t_cur += hw
-                count_for_trip += 1
+        for t_cur in freq_map[rec["trip_id"]]:
+            new_rec = dict(rec)
+            new_rec["start_sec"] = t_cur
+            new_rec["end_sec"] = t_cur + dur
+            new_rec["trip_id"] = f"{rec['trip_id']}@{_format_gtfs_time(t_cur)}"
+            expanded_records.append(new_rec)
 
     if not expanded_records:
         return normal_rows

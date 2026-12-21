@@ -21,6 +21,15 @@ python main.py
 
 By default on local machines, `main.py` binds to `127.0.0.1`, picks a free port starting at `8080`, and opens your default browser automatically.
 
+### Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+GitHub Actions runs the same tests on every pull request and before every deploy; a push to `main` only deploys if they pass.
+
 ---
 
 ## Docker & OCI Cheat Sheet
@@ -79,12 +88,14 @@ Configure these in `.env` on the VM (all optional; defaults shown):
 | `PORT` | `8080` | Server HTTP port |
 | `SHOW_BROWSER` | `true` (`false` in Docker) | Auto-open browser tab on startup |
 | `GTFS_MAX_UPLOAD_MB` | `100` | Max GTFS `.zip` upload size (MB) |
+| `GTFS_MAX_UNZIPPED_MB` | `1500` | Max total size of a feed's tables once unzipped (MB) |
 | `GTFS_RAM_SOFT_PCT` | `75` | Memory % threshold to pause new uploads/validations |
 | `GTFS_RAM_HARD_PCT` | `88` | Memory % threshold to evict oldest idle sessions |
 | `GTFS_IDLE_TIMEOUT_SEC` | `1800` | Seconds before idle session feeds are cleared (30 min) |
 | `GTFS_MAX_LOADED_SESSIONS` | `20` | Max concurrent sessions with loaded feeds |
 | `GTFS_MAX_VALIDATORS` | `1` | Max concurrent GTFS Validator Java runs |
 | `GTFS_JAVA_XMX` | `2g` | JVM `-Xmx` heap cap for GTFS Validator |
+| `GTFS_VALIDATOR_JAR` | *(bundled 8.0.1)* | Path to a different validator JAR for local runs (not passed through by `docker-compose.yml`) |
 
 ---
 

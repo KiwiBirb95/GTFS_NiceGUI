@@ -23,6 +23,8 @@ VALIDATOR_URL = (
     f"v{VALIDATOR_VERSION}/gtfs-validator-{VALIDATOR_VERSION}-cli.jar"
 )
 MIN_JAVA_MAJOR = 17
+# Operator setting only: the server executes this file, so it must never come from the page.
+VALIDATOR_JAR = os.environ.get("GTFS_VALIDATOR_JAR", "").strip()
 
 
 def _parse_java_major(version_output: str) -> tuple[int | None, str | None]:
@@ -159,7 +161,7 @@ def ensure_validator_jar(jar_path: str | None = None):
     return str(p.resolve()), None
 
 
-def run_gtfs_validator_sync(jar_path: str, tables_dict: dict) -> dict:
+def run_gtfs_validator_sync(jar_path: str | None, tables_dict: dict) -> dict:
     resolved_jar, err = ensure_validator_jar(jar_path)
     if err:
         return {"success": False, "error": err, "report_json": None, "html_content": None, "logs": err}
@@ -247,11 +249,7 @@ def render_validator_section(state: AppState, prefix: str):
         "w-full border border-[var(--app-border)] rounded-lg"
     ):
         with ui.row().classes("w-full items-center gap-2"):
-            jar_inp = ui.input(
-                label="Validator JAR Path",
-                value=f"gtfs-validator-{VALIDATOR_VERSION}-cli.jar",
-            ).classes("flex-1").props("outlined dense")
-
+            ui.label(f"Version {VALIDATOR_VERSION}").classes("flex-1 text-sm text-slate-500 dark:text-slate-400")
             run_btn = ui.button("Run Validation", icon="play_arrow", color="primary").props("dense no-caps unelevated")
 
         status_row = ui.row().classes("items-center gap-2")
@@ -366,7 +364,7 @@ def render_validator_section(state: AppState, prefix: str):
                     VALIDATOR_STATS["running"] += 1
                     running = True
                     status_label.set_text("Running MobilityData GTFS Validator in background...")
-                    res = await run.io_bound(run_gtfs_validator_sync, jar_inp.value, feed.tables)
+                    res = await run.io_bound(run_gtfs_validator_sync, VALIDATOR_JAR, feed.tables)
                     feed.validation_result = res
                     state.touch()
                     render_results.refresh()

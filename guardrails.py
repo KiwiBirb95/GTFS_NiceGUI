@@ -2,9 +2,12 @@ import asyncio
 import contextlib
 import ctypes
 import gc
+import logging
 import os
 import time
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def _env_int(name: str, default: int) -> int:
@@ -29,6 +32,8 @@ def _env_float(name: str, default: float) -> float:
 
 MAX_UPLOAD_MB = max(1, _env_int("GTFS_MAX_UPLOAD_MB", 100))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+MAX_UNZIPPED_MB = max(1, _env_int("GTFS_MAX_UNZIPPED_MB", 1500))
+MAX_UNZIPPED_BYTES = MAX_UNZIPPED_MB * 1024 * 1024
 RAM_SOFT_PCT = _env_float("GTFS_RAM_SOFT_PCT", 75.0)
 RAM_HARD_PCT = _env_float("GTFS_RAM_HARD_PCT", 88.0)
 IDLE_TIMEOUT_SEC = max(60, _env_int("GTFS_IDLE_TIMEOUT_SEC", 1800))
@@ -161,6 +166,16 @@ def get_memory_usage() -> dict[str, Any]:
     return {"source": "unknown", "used_mb": 0.0, "total_mb": 0.0, "pct": 0.0}
 
 
+def _evict_session(state: Any, reason: str) -> None:
+    """Clear a session's feeds and tell its open page, so the UI does not keep showing them."""
+    state.clear_all_feeds()
+    try:
+        state.notify("feeds_evicted", reason)
+    except Exception:
+        # One broken page must not stop eviction for everyone else.
+        logger.exception("Failed to update a page after its feeds were cleared")
+
+
 def evict_idle_sessions(
     sessions: dict[str, Any],
     *,
@@ -169,7 +184,11 @@ def evict_idle_sessions(
     max_loaded_sessions: int = MAX_LOADED_SESSIONS,
     force_evict_lru: bool = False,
 ) -> dict[str, int]:
-    """Clear heavy feeds from timed-out, over-cap, or LRU sessions."""
+    """Clear heavy feeds from timed-out, over-cap, or LRU sessions.
+
+    Sessions stay registered: the page removes its own entry when its client is deleted, and an
+    open tab still needs the entry for its map and download requests.
+    """
     now = time.monotonic()
     expired_cleared = 0
     lru_cleared = 0
@@ -180,10 +199,8 @@ def evict_idle_sessions(
         last_active = getattr(st, "last_active", now)
         if (now - last_active) >= idle_timeout_sec:
             if st.has_loaded_feeds():
-                st.clear_all_feeds()
+                _evict_session(st, "idle")
                 expired_cleared += 1
-            elif (now - last_active) >= (idle_timeout_sec * 2):
-                sessions.pop(sid, None)
 
     loaded = [
         (getattr(st, "last_active", 0.0), sid, st)
@@ -197,7 +214,7 @@ def evict_idle_sessions(
         excess = 1
 
     for _, _, st in loaded[:excess]:
-        st.clear_all_feeds()
+        _evict_session(st, "memory")
         lru_cleared += 1
 
     if expired_cleared or lru_cleared:
@@ -264,6 +281,7 @@ def build_health_payload(sessions: dict[str, Any]) -> dict[str, Any]:
         },
         "limits": {
             "max_upload_mb": MAX_UPLOAD_MB,
+            "max_unzipped_mb": MAX_UNZIPPED_MB,
             "ram_soft_pct": RAM_SOFT_PCT,
             "ram_hard_pct": RAM_HARD_PCT,
         },

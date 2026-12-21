@@ -3,10 +3,13 @@ import difflib
 import html
 import io
 import zipfile
+import zlib
 from datetime import datetime
 
 import duckdb
 import pandas as pd
+
+from guardrails import MAX_UNZIPPED_BYTES
 
 PRIORITY_ORDER = [
     "agency.txt",
@@ -69,20 +72,55 @@ def sort_gtfs_filenames(filenames) -> list[str]:
 # ---------------------------------------------------------------------------
 # ZIP Loading / Saving / Reloading
 # ---------------------------------------------------------------------------
-def load_gtfs_tables_from_bytes(zip_bytes: bytes) -> dict[str, pd.DataFrame]:
+class FeedLoadError(ValueError):
+    """A GTFS ZIP that cannot be loaded; the message is safe to show to the user."""
+
+
+def _read_gtfs_csv(z: zipfile.ZipFile, file_info: zipfile.ZipInfo) -> tuple[pd.DataFrame, bool]:
+    """Read one table as strings, returning (df, True) if it was not valid UTF-8."""
+    try:
+        with z.open(file_info) as f:
+            return pd.read_csv(f, dtype=str, keep_default_na=False), False
+    except UnicodeDecodeError:
+        # GTFS requires UTF-8, but older exports are often Windows-1252.
+        with z.open(file_info) as f:
+            df = pd.read_csv(f, dtype=str, keep_default_na=False, encoding="cp1252", encoding_errors="replace")
+            return df, True
+
+
+def load_gtfs_tables_from_bytes(
+    zip_bytes: bytes,
+    max_unzipped_bytes: int = MAX_UNZIPPED_BYTES,
+) -> tuple[dict[str, pd.DataFrame], list[str]]:
+    """Return (tables, names of tables that were not valid UTF-8), or raise FeedLoadError."""
     tables: dict[str, pd.DataFrame] = {}
-    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as z:
-        for file_info in z.infolist():
-            if file_info.filename.endswith(".txt") and not file_info.filename.startswith("__MACOSX"):
+    non_utf8: list[str] = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as z:
+            members = [
+                i for i in z.infolist()
+                if i.filename.endswith(".txt") and not i.filename.startswith("__MACOSX") and i.file_size > 0
+            ]
+            # zipfile never yields more than the declared size, so this check cannot be bypassed by lying headers.
+            if sum(i.file_size for i in members) > max_unzipped_bytes:
+                raise FeedLoadError(
+                    f"its tables exceed the {max(1, max_unzipped_bytes // (1024 * 1024))} MB unzipped limit."
+                )
+            for file_info in members:
                 clean_name = file_info.filename.split("/")[-1]
-                if not clean_name or file_info.file_size == 0:
-                    continue
                 try:
-                    with z.open(file_info) as f:
-                        tables[clean_name] = pd.read_csv(f, dtype=str, keep_default_na=False)
+                    tables[clean_name], was_fallback = _read_gtfs_csv(z, file_info)
                 except pd.errors.EmptyDataError:
                     continue
-    return tables
+                except pd.errors.ParserError as exc:
+                    raise FeedLoadError(f"{clean_name} is not valid CSV ({exc}).") from exc
+                if was_fallback:
+                    non_utf8.append(clean_name)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        raise FeedLoadError("it is not a valid ZIP archive, or it is damaged.") from exc
+    except (RuntimeError, NotImplementedError) as exc:
+        raise FeedLoadError("it is encrypted or uses an unsupported compression method.") from exc
+    return tables, non_utf8
 
 
 def reload_single_table_from_bytes(zip_bytes: bytes, filename: str) -> pd.DataFrame:
@@ -96,8 +134,7 @@ def reload_single_table_from_bytes(zip_bytes: bytes, filename: str) -> pd.DataFr
                     if file_info.file_size == 0:
                         return pd.DataFrame()
                     try:
-                        with z.open(file_info) as f:
-                            return pd.read_csv(f, dtype=str, keep_default_na=False)
+                        return _read_gtfs_csv(z, file_info)[0]
                     except pd.errors.EmptyDataError:
                         return pd.DataFrame()
     return pd.DataFrame()
@@ -274,6 +311,11 @@ def normalize_key_value(val, col_name: str) -> str:
     return s
 
 
+def _quote_ident(name: str) -> str:
+    """Quote a SQL identifier. Column names come from uploaded files, so they are untrusted."""
+    return '"' + str(name).replace('"', '""') + '"'
+
+
 def compute_table_diff_duckdb(
     df_a: pd.DataFrame,
     df_b: pd.DataFrame,
@@ -341,21 +383,18 @@ def compute_table_diff_duckdb(
 
     compare_cols = [c for c in common_cols if c not in keys and c not in ignore_set]
 
-    con = duckdb.connect(database=":memory:")
-    con.register("tbl_a", a_df)
-    con.register("tbl_b", b_df)
-
-    part_expr = ", ".join(f'"{k}"' for k in keys)
+    q = _quote_ident
+    part_expr = ", ".join(q(k) for k in keys)
     tie_a = compare_cols + [c for c in a_df.columns if c not in keys and c not in compare_cols]
     tie_b = compare_cols + [c for c in b_df.columns if c not in keys and c not in compare_cols]
-    order_a = ", ".join(f'"{c}"' for c in tie_a) if tie_a else "1"
-    order_b = ", ".join(f'"{c}"' for c in tie_b) if tie_b else "1"
+    order_a = ", ".join(q(c) for c in tie_a) if tie_a else "1"
+    order_b = ", ".join(q(c) for c in tie_b) if tie_b else "1"
 
-    join_cond = " AND ".join([f'a."{k}" = b."{k}"' for k in keys]) + " AND a._occ = b._occ"
-    key_selects = ", ".join([f'COALESCE(a."{k}", b."{k}") AS "{k}"' for k in keys])
+    join_cond = " AND ".join([f'a.{q(k)} = b.{q(k)}' for k in keys]) + " AND a._occ = b._occ"
+    key_selects = ", ".join([f'COALESCE(a.{q(k)}, b.{q(k)}) AS {q(k)}' for k in keys])
 
     if compare_cols:
-        distinct_checks = [f'a."{c}" IS DISTINCT FROM b."{c}"' for c in compare_cols]
+        distinct_checks = [f'a.{q(c)} IS DISTINCT FROM b.{q(c)}' for c in compare_cols]
         mod_cond = " OR ".join(distinct_checks)
         status_sql = f"""
             CASE
@@ -374,14 +413,14 @@ def compute_table_diff_duckdb(
             END AS _diff_status
         """
 
-    a_cols_sql = [f'a."{c}" AS "a_{c}"' for c in a_df.columns if c not in keys]
-    b_cols_sql = [f'b."{c}" AS "b_{c}"' for c in b_df.columns if c not in keys]
+    a_cols_sql = [f'a.{q(c)} AS {q("a_" + c)}' for c in a_df.columns if c not in keys]
+    b_cols_sql = [f'b.{q(c)} AS {q("b_" + c)}' for c in b_df.columns if c not in keys]
     all_col_selects = ", ".join(a_cols_sql + b_cols_sql)
     extra_str = f", {all_col_selects}" if all_col_selects else ""
 
     sort_terms = []
     for k in keys:
-        k_expr = f'COALESCE(a."{k}", b."{k}")'
+        k_expr = f'COALESCE(a.{q(k)}, b.{q(k)})'
         sort_terms.append(
             f"TRY_CAST(NULLIF(regexp_extract(CAST({k_expr} AS VARCHAR), '^([0-9]+)', 1), '') AS BIGINT) NULLS LAST"
         )
@@ -412,8 +451,14 @@ def compute_table_diff_duckdb(
         ORDER BY {order_sql}
     """
 
-    merged_df = con.execute(query).df()
-    con.close()
+    # The query only touches the two registered tables, so file and network access stay off.
+    con = duckdb.connect(database=":memory:", config={"enable_external_access": "false"})
+    try:
+        con.register("tbl_a", a_df)
+        con.register("tbl_b", b_df)
+        merged_df = con.execute(query).df()
+    finally:
+        con.close()
 
     counts = merged_df["_diff_status"].value_counts().to_dict()
     summary = {

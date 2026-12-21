@@ -474,7 +474,7 @@ def _build_map_payload_bytes(
 MAP_HEAD_HTML = """
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="https://unpkg.com/deck.gl@^9.0.0/dist.min.js"></script>
+<script src="https://unpkg.com/deck.gl@9.4.2/dist.min.js"></script>
 <script src="/assets/map.js"></script>
 """
 

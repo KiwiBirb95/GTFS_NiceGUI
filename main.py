@@ -1,8 +1,10 @@
 import asyncio
 import contextlib
+import logging
 import multiprocessing
 import os
 import socket
+import urllib.parse
 
 from fastapi.responses import HTMLResponse, Response
 from nicegui import app, background_tasks, run, ui
@@ -10,8 +12,8 @@ from nicegui import app, background_tasks, run, ui
 from catalog_component import FeedCatalogPanel
 from diff_component import CrossFeedDiffPanel
 from editor_component import FeedEditorPanel
-from gtfs_core import (create_gtfs_zip_bytes, get_gtfs_service_date_range,
-                       load_gtfs_tables_from_bytes)
+from gtfs_core import (FeedLoadError, create_gtfs_zip_bytes,
+                       get_gtfs_service_date_range, load_gtfs_tables_from_bytes)
 from guardrails import (MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, build_health_payload,
                         check_capacity_for_heavy_op, evict_idle_sessions)
 from map_component import (MAP_HEAD_HTML, DualMapPanel,
@@ -24,6 +26,7 @@ from state import (SCHEDULE_TABLES, SESSIONS, AppState, read_upload_event,
 
 SPATIAL_FILES = {"shapes.txt", "stops.txt", "trips.txt", "routes.txt", "stop_times.txt"}
 ASSETS_DIR = resource_path("assets")
+logger = logging.getLogger(__name__)
 
 app.add_static_files("/assets", ASSETS_DIR)
 app.colors(
@@ -52,7 +55,10 @@ ui.add_head_html(
 async def _idle_reaper_loop():
     while True:
         await asyncio.sleep(60)
-        evict_idle_sessions(SESSIONS)
+        try:
+            evict_idle_sessions(SESSIONS)
+        except Exception:
+            logger.exception("Idle session cleanup failed; retrying on the next pass")
 
 
 @app.on_startup
@@ -155,7 +161,8 @@ def api_download_gtfs(session_id: str, prefix: str):
     return Response(
         content=zip_bytes,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        # RFC 5987 form: raw header values cannot hold non-Latin-1 characters or quotes.
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(fname, safe='')}"},
     )
 
 
@@ -178,7 +185,8 @@ def api_validator_report(session_id: str, prefix: str):
 def index_page():
     state = AppState()
     SESSIONS[state.session_id] = state
-    ui.context.client.on_delete(lambda: SESSIONS.pop(state.session_id, None))
+    client = ui.context.client
+    client.on_delete(lambda: SESSIONS.pop(state.session_id, None))
 
     dark = ui.dark_mode(value=False)
 
@@ -401,7 +409,15 @@ def index_page():
                 ui.notify(reason or "Server busy.", type="warning")
                 return
             ui.notify(f"Parsing {fname}...", type="info")
-            tables = await run.io_bound(load_gtfs_tables_from_bytes, raw_bytes)
+            try:
+                tables, non_utf8 = await run.io_bound(load_gtfs_tables_from_bytes, raw_bytes)
+            except FeedLoadError as exc:
+                ui.notify(f"Could not load {fname}: {exc}", type="negative")
+                return
+            except Exception:
+                logger.exception("Unexpected error while loading a GTFS ZIP")
+                ui.notify(f"Could not load {fname}: unexpected error while reading it.", type="negative")
+                return
             if not tables:
                 ui.notify(f"No valid .txt tables found in {fname}.", type="negative")
                 return
@@ -429,6 +445,28 @@ def index_page():
             refresh_history_drawer()
             update_header_indicators()
             ui.notify(f"Loaded {fname} ({len(tables)} tables)", type="positive")
+            if non_utf8:
+                ui.notify(
+                    f"Not valid UTF-8, read as Windows-1252: {', '.join(non_utf8)}. Check accented characters.",
+                    type="warning",
+                )
+
+        def reset_feed_ui(p: str):
+            """Bring every panel in line with a feed that has just been cleared."""
+            editor_prefs.pop(p, None)
+            render_service_badge(p)
+            map_panel.reset_shape_selections(p)
+            map_panel.rebuild_controls()
+            map_panel.refresh_map(recenter=True, clear_highlight=True)
+            diff_panel.invalidate_cache()
+            diff_panel.rebuild()
+            route_diff_panel.invalidate_cache()
+            schedule_panel.invalidate_cache(p)
+            if workspace_tabs.value == "schedule":
+                ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
+            rebuild_editors_panel()
+            refresh_history_drawer()
+            update_header_indicators()
 
         with feeds_bar:
             with ui.row().classes("w-full gap-3 no-wrap items-stretch"):
@@ -474,20 +512,7 @@ def index_page():
                                 def make_clear(p):
                                     def _clear():
                                         state.get_feed(p).clear()
-                                        editor_prefs.pop(p, None)
-                                        render_service_badge(p)
-                                        map_panel.reset_shape_selections(p)
-                                        map_panel.rebuild_controls()
-                                        map_panel.refresh_map(recenter=True, clear_highlight=True)
-                                        diff_panel.invalidate_cache()
-                                        diff_panel.rebuild()
-                                        route_diff_panel.invalidate_cache()
-                                        schedule_panel.invalidate_cache(p)
-                                        if workspace_tabs.value == "schedule":
-                                            ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
-                                        rebuild_editors_panel()
-                                        refresh_history_drawer()
-                                        update_header_indicators()
+                                        reset_feed_ui(p)
                                         ui.notify(f"Cleared {p.upper()}", type="info")
 
                                     return _clear
@@ -623,7 +648,25 @@ def index_page():
                 catalog_panel = FeedCatalogPanel(state, on_load_feed_bytes=load_feed_bytes)
 
     # --- Event Sync Bus (Only refreshes what actually changed!) ---
+    def on_feeds_evicted(reason: str | None):
+        # Runs from the cleanup task or another visitor's request, so enter this page's own context.
+        if client.is_deleted:
+            return
+        with client.content:
+            for p in ("feed_a", "feed_b"):
+                reset_feed_ui(p)
+            why = "after a long idle period" if reason == "idle" else "to free server memory"
+            ui.notify(
+                f"Your feeds were cleared {why}, including unsaved edits. Upload them again to continue.",
+                type="warning",
+                timeout=0,
+                close_button="OK",
+            )
+
     def on_state_event(event_type: str, target: str | None):
+        if event_type == "feeds_evicted":
+            on_feeds_evicted(target)
+            return
         refresh_history_drawer()
         pfx, fname = target.split(":", 1) if target and ":" in target else (None, None)
 
