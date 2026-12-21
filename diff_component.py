@@ -3,7 +3,8 @@ import json
 import pandas as pd
 from nicegui import background_tasks, run, ui
 
-from gtfs_core import (build_text_diff_html, compute_table_diff_duckdb,
+from gtfs_core import (GTFS_FALLBACK_KEYS, GTFS_PRIMARY_KEYS,
+                       build_text_diff_html, compute_table_diff_duckdb,
                        sort_gtfs_filenames)
 from state import AppState
 
@@ -11,22 +12,25 @@ PAGE_SIZE = 2000
 
 
 class CrossFeedDiffPanel:
-    def __init__(self, state: AppState, on_focus_toggle=None, on_open_feeds=None):
+    def __init__(self, state: AppState, on_open_feeds=None):
         self.state = state
-        self.on_focus_toggle = on_focus_toggle
         self.on_open_feeds = on_open_feeds
 
         self.selected_file: str | None = None
-        self.diff_filter: str = "Only Diffs (Added / Removed / Modified)"
+        # self.diff_filter: str = "Only Diffs (Added / Removed / Modified)"
+        self.diff_filter: str = "All Rows"
+        self.match_key_choice: str = "auto"
+        self.ignore_surrogate_ids: bool = True
+        self.dedup_keys: bool = False
         self.page_num: int = 1
         self.grid_height: str = "auto"
-        self.focus_mode: bool = False
         self.sync_scroll: bool = True
         self.active_tab: str = "grid"
         self.splitter_pct: float = 50.0
 
         # Cached DuckDB result for the currently selected table
         self._cached_file: str | None = None
+        self._cached_key: tuple | None = None
         self._merged_df: pd.DataFrame | None = None
         self._df_a: pd.DataFrame | None = None
         self._df_b: pd.DataFrame | None = None
@@ -35,6 +39,7 @@ class CrossFeedDiffPanel:
         self._missing_state: tuple[bool, bool] | None = None
         self._diff_error: str | None = None
         self._grid_seq: int = 0
+        self._match_select = None
 
         # Jump cursors & UI handles
         self._jump_cursors = {"ADDED": -1, "MODIFIED": -1, "REMOVED": -1}
@@ -43,7 +48,6 @@ class CrossFeedDiffPanel:
         self._grid_a = None
         self._grid_b = None
         self._splitter = None
-        self._focus_btn = None
         self._status_label = None
         self._loading_row = None
         self._loading_label = None
@@ -63,6 +67,7 @@ class CrossFeedDiffPanel:
 
     def invalidate_cache(self):
         self._cached_file = None
+        self._cached_key = None
         self._merged_df = None
         self._summary = None
         self._diff_error = None
@@ -70,13 +75,42 @@ class CrossFeedDiffPanel:
         self._text_diff_dirty = True
         self._text_diff_html = None
 
+    def _current_cache_key(self) -> tuple:
+        return (self.selected_file, self.match_key_choice, self.ignore_surrogate_ids, self.dedup_keys)
+
+    def _get_match_options(self, filename: str | None) -> dict[str, str]:
+        opts: dict[str, str] = {"auto": "Auto (Smart)"}
+        tables_a = self.state.feed_a.tables
+        tables_b = self.state.feed_b.tables
+        if not filename or filename not in tables_a or filename not in tables_b:
+            return opts
+        cols_a = list(tables_a[filename].columns)
+        cols_b = list(tables_b[filename].columns)
+        common_cols = [c for c in cols_a if c in cols_b]
+        common_set = set(common_cols)
+
+        pks = [k for k in GTFS_PRIMARY_KEYS.get(filename, []) if k in common_set]
+        if pks:
+            opts[",".join(pks)] = f"{' + '.join(pks)} (Primary)"
+
+        for cand in GTFS_FALLBACK_KEYS.get(filename, []):
+            if all(c in common_set for c in cand):
+                val = ",".join(cand)
+                if val not in opts:
+                    opts[val] = f"{' + '.join(cand)} (Preset)"
+
+        for c in common_cols:
+            if c not in opts:
+                opts[c] = c
+        return opts
+
     def _grid_height_css(self) -> str:
         if str(self.grid_height) == "auto":
-            return "calc(100vh - 195px)" if self.focus_mode else "calc(100vh - 285px)"
+            return "calc(100vh - 285px)"
         return f"{int(self.grid_height)}px"
 
     def _text_diff_height_css(self) -> str:
-        return "calc(100vh - 185px)" if self.focus_mode else "calc(100vh - 265px)"
+        return "calc(100vh - 265px)"
 
     def _sync_scroll_js(self, force_disable: bool = False):
         enabled = False if force_disable else (self.sync_scroll and self.active_tab == "grid")
@@ -85,7 +119,7 @@ class CrossFeedDiffPanel:
     async def ensure_fresh(self):
         if self.state.feed_a.tables and self.state.feed_b.tables:
             if self.active_tab == "grid":
-                if self._cached_file != self.selected_file or (
+                if self._cached_key != self._current_cache_key() or (
                     self._merged_df is None and self._missing_state is None and self._diff_error is None
                 ):
                     await self._ensure_diff_computed()
@@ -102,10 +136,10 @@ class CrossFeedDiffPanel:
         self._grid_a = None
         self._grid_b = None
         self._splitter = None
-        self._focus_btn = None
         self._loading_row = None
         self._loading_label = None
         self._text_loading_row = None
+        self._match_select = None
 
         tables_a = self.state.feed_a.tables
         tables_b = self.state.feed_b.tables
@@ -135,11 +169,6 @@ class CrossFeedDiffPanel:
                         t_text = ui.tab("text", label="Text Diff", icon="difference")
 
                 with ui.row().classes("items-center gap-1"):
-                    self._focus_btn = ui.button(
-                        "Focus" if not self.focus_mode else "Exit Focus",
-                        icon="fullscreen_exit" if self.focus_mode else "fullscreen",
-                        on_click=self._toggle_focus_mode,
-                    ).props("flat dense no-caps").tooltip("Expand / Collapse Comparison Area")
                     ui.button(
                         "Refresh",
                         icon="refresh",
@@ -156,7 +185,38 @@ class CrossFeedDiffPanel:
                             value=self.selected_file,
                             label="GTFS Table",
                             on_change=self._on_file_change,
-                        ).classes("w-52").props("outlined dense")
+                        ).classes("w-48").props("outlined dense")
+
+                        match_opts = self._get_match_options(self.selected_file)
+                        if self.match_key_choice not in match_opts:
+                            self.match_key_choice = "auto"
+                        self._match_select = (
+                            ui.select(
+                                options=match_opts,
+                                value=self.match_key_choice,
+                                label="Match By",
+                                on_change=self._on_match_change,
+                            )
+                            .classes("w-52")
+                            .props("outlined dense")
+                            .mark("compare-match-by")
+                        )
+
+                        ui.switch(
+                            "Ignore IDs",
+                            value=self.ignore_surrogate_ids,
+                            on_change=self._on_ignore_ids_change,
+                        ).props("dense").tooltip(
+                            "Ignore primary ID column(s) when matching by another column"
+                        ).mark("compare-ignore-ids")
+
+                        ui.switch(
+                            "Deduplicate",
+                            value=self.dedup_keys,
+                            on_change=self._on_dedup_change,
+                        ).props("dense").tooltip(
+                            "Keep only the first occurrence of duplicate match keys"
+                        ).mark("compare-dedup")
 
                         ui.toggle(
                             {
@@ -179,7 +239,7 @@ class CrossFeedDiffPanel:
                             value=str(self.grid_height),
                             label="Height",
                             on_change=self._on_height_change,
-                        ).classes("w-44").props("outlined dense")
+                        ).classes("w-40").props("outlined dense")
 
                         ui.switch(
                             "Sync Scroll",
@@ -188,6 +248,11 @@ class CrossFeedDiffPanel:
                         ).props("dense").mark("compare-sync-scroll")
 
                         with ui.row().classes("items-center gap-1 ml-auto"):
+                            ui.button(
+                                "Export CSV",
+                                icon="download",
+                                on_click=self._export_diff_csv,
+                            ).props("flat dense no-caps").tooltip("Download filtered diff rows as CSV")
                             ui.button(
                                 "Auto-Size Cols",
                                 icon="view_column",
@@ -282,20 +347,6 @@ class CrossFeedDiffPanel:
                     on_click=self.on_open_feeds,
                 ).props("unelevated no-caps dense").classes("mt-1")
 
-    def _toggle_focus_mode(self):
-        self.focus_mode = not self.focus_mode
-        if self._focus_btn is not None:
-            self._focus_btn.text = "Exit Focus" if self.focus_mode else "Focus"
-            self._focus_btn.props(f"icon={'fullscreen_exit' if self.focus_mode else 'fullscreen'}")
-        if self.on_focus_toggle:
-            self.on_focus_toggle(self.focus_mode)
-        if str(self.grid_height) == "auto" and self._grid_a is not None and self._grid_b is not None:
-            h_css = self._grid_height_css()
-            self._grid_a.style(f"height: {h_css}; min-height: 580px; width: 100%;")
-            self._grid_b.style(f"height: {h_css}; min-height: 580px; width: 100%;")
-        if hasattr(self, "text_diff_body"):
-            self.text_diff_body.style(f"--text-diff-max-h: {self._text_diff_height_css()};")
-
     def _autosize_columns(self):
         if self._grid_a is not None:
             self._grid_a.run_grid_method("autoSizeAllColumns")
@@ -343,14 +394,57 @@ class CrossFeedDiffPanel:
 
     async def _on_file_change(self, e):
         self.selected_file = e.value
+        self.match_key_choice = "auto"
+        if self._match_select is not None:
+            self._match_select.options = self._get_match_options(self.selected_file)
+            self._match_select.value = "auto"
+            self._match_select.update()
         self.page_num = 1
         self._jump_cursors = {"ADDED": -1, "MODIFIED": -1, "REMOVED": -1}
         self._cached_file = None
+        self._cached_key = None
         self._merged_df = None
         self._summary = None
         self._diff_error = None
         self._missing_state = None
         await self._ensure_diff_computed()
+
+    async def _on_match_change(self, e):
+        val = e.value or "auto"
+        if val == self.match_key_choice:
+            return
+        self.match_key_choice = val
+        self.page_num = 1
+        self._jump_cursors = {"ADDED": -1, "MODIFIED": -1, "REMOVED": -1}
+        self._cached_key = None
+        await self._ensure_diff_computed()
+
+    async def _on_ignore_ids_change(self, e):
+        self.ignore_surrogate_ids = bool(e.value)
+        self.page_num = 1
+        self._jump_cursors = {"ADDED": -1, "MODIFIED": -1, "REMOVED": -1}
+        self._cached_key = None
+        await self._ensure_diff_computed()
+
+    async def _on_dedup_change(self, e):
+        self.dedup_keys = bool(e.value)
+        self.page_num = 1
+        self._jump_cursors = {"ADDED": -1, "MODIFIED": -1, "REMOVED": -1}
+        self._cached_key = None
+        await self._ensure_diff_computed()
+
+    def _export_diff_csv(self):
+        if self._display_df is None or self._display_df.empty:
+            ui.notify("No diff rows to export.", type="warning")
+            return
+        max_export = 50_000
+        truncated = len(self._display_df) > max_export
+        export_df = self._display_df.head(max_export).drop(columns=["_occ"], errors="ignore")
+        csv_bytes = export_df.to_csv(index=False).encode("utf-8-sig")
+        base = (self.selected_file or "gtfs_table").rsplit(".", 1)[0]
+        ui.download(csv_bytes, filename=f"{base}_diff.csv")
+        if truncated:
+            ui.notify(f"Exported first {max_export:,} rows (filtered total: {len(self._display_df):,}).", type="info")
 
     def _on_filter_change(self, e):
         self.diff_filter = e.value
@@ -386,7 +480,8 @@ class CrossFeedDiffPanel:
             self._render_grid_body.refresh()
             return
 
-        if self._cached_file == self.selected_file and self._merged_df is not None:
+        target_key = self._current_cache_key()
+        if self._cached_key == target_key and self._merged_df is not None:
             self._render_grid_body.refresh()
             return
 
@@ -395,6 +490,14 @@ class CrossFeedDiffPanel:
         target_file = self.selected_file
         df_a_in = tables_a[target_file]
         df_b_in = tables_b[target_file]
+        explicit_keys = (
+            None
+            if self.match_key_choice == "auto"
+            else [k for k in self.match_key_choice.split(",") if k]
+        )
+        ignore_ids = self.ignore_surrogate_ids
+        dedup_flag = self.dedup_keys
+        auto_fb = self.match_key_choice == "auto"
 
         if self._loading_label is not None:
             self._loading_label.set_text(f"Running DuckDB diff on {target_file}...")
@@ -406,6 +509,10 @@ class CrossFeedDiffPanel:
                 df_a_in,
                 df_b_in,
                 target_file,
+                match_keys=explicit_keys,
+                ignore_surrogate_ids=ignore_ids,
+                dedup=dedup_flag,
+                auto_fallback=auto_fb,
             )
         finally:
             if self._loading_row is not None:
@@ -421,6 +528,7 @@ class CrossFeedDiffPanel:
             return
 
         self._cached_file = target_file
+        self._cached_key = target_key
         self._merged_df = merged_df
         self._df_a = df_a
         self._df_b = df_b
@@ -482,6 +590,12 @@ class CrossFeedDiffPanel:
         mod_idx = display_df.index[display_df["_diff_status"] == "MODIFIED"].tolist()
         rem_idx = display_df.index[display_df["_diff_status"] == "REMOVED"].tolist()
 
+        # Auto-match notice banner
+        if summary.get("auto_note"):
+            ui.label(f"Smart Match: {summary['auto_note']}").classes(
+                "w-full text-xs font-medium bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/30 px-3 py-1.5 rounded-lg"
+            ).mark("compare-auto-note")
+
         # Schema differences banner
         if summary["added_cols"] or summary["removed_cols"]:
             notes = []
@@ -500,6 +614,10 @@ class CrossFeedDiffPanel:
             ui.label(f"Keys: {', '.join(summary['keys'])}").classes(
                 "app-pill text-xs bg-slate-500/10 text-slate-700 dark:text-slate-300 border border-[var(--app-border)]"
             )
+            if summary.get("ignored_cols"):
+                ui.label(f"Ignoring: {', '.join(summary['ignored_cols'])}").classes(
+                    "app-pill text-xs bg-slate-500/10 text-slate-500 dark:text-slate-400 border border-[var(--app-border)]"
+                ).mark("compare-ignored-pill")
             ui.label(f"+{summary['added']:,} Added").classes(
                 "app-pill tabular-nums text-xs bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
             )
