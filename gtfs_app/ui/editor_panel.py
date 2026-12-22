@@ -1,12 +1,16 @@
 import pandas as pd
 from nicegui import run, ui
 
-from gtfs_core import (cascade_frequencies_all, cascade_frequencies_band,
-                       cascade_stop_times_inter, cascade_stop_times_intra,
-                       gtfs_time_to_seconds, reload_single_table_from_bytes,
-                       sort_gtfs_filenames)
-from state import AppState
-from validator_component import render_validator_section
+from gtfs_app.core.common import gtfs_time_to_seconds
+from gtfs_app.core.editing import (cascade_frequencies_all,
+                                   cascade_frequencies_band,
+                                   cascade_stop_times_inter,
+                                   cascade_stop_times_intra)
+from gtfs_app.core.feed_io import (GTFSLoadError,
+                                   reload_single_table_from_bytes,
+                                   sort_gtfs_filenames)
+from gtfs_app.state import AppState
+from gtfs_app.ui.validator_panel import render_validator_section
 
 EDITOR_PAGE_SIZE = 1000
 
@@ -19,7 +23,6 @@ class FeedEditorPanel:
         self.page_num: int = 1
         self.search_text: str = ""
 
-        # Stop-times cascader filter state
         self.filter_stop_times_enabled: bool = True
         self.filtered_trip_ids: list[str] | None = None
         self.casc_mode: str = "Single Trip (Stop-to-Stop)"
@@ -27,7 +30,6 @@ class FeedEditorPanel:
         self.casc_route: str | None = None
         self.casc_downstream: bool = True
 
-        # Active AG Grid reference & refresh state
         self._grid = None
         self._table_mounted: bool = False
 
@@ -66,10 +68,8 @@ class FeedEditorPanel:
             self.page_num = 1
             self.search_text = ""
 
-        # Validator panel
         render_validator_section(self.state, self.prefix)
 
-        # File selector tabs (lazy: only active file grid is mounted!)
         with ui.tabs(
             value=self.active_file,
             on_change=lambda e: self._switch_file(e.value),
@@ -110,7 +110,6 @@ class FeedEditorPanel:
 
         df = feed.tables[filename]
 
-        # --- Toolbar: Info, Clear Column, Reset, Add/Delete Row ---
         with ui.row().classes("w-full items-center gap-2 flex-wrap"):
             ui.label(f"{filename} — {len(df):,} rows × {len(df.columns)} cols").classes(
                 "text-sm font-mono text-slate-600 dark:text-slate-300 mr-auto tabular-nums"
@@ -143,14 +142,12 @@ class FeedEditorPanel:
                 on_click=self._fit_columns,
             ).props("flat dense no-caps").tooltip("Auto-size columns to content")
 
-        # --- Inline Cascaders ---
         self.filtered_trip_ids = None
         if filename == "stop_times.txt":
             self._render_stop_times_cascader(feed)
         elif filename == "frequencies.txt":
             self._render_frequencies_cascader(feed)
 
-        # --- Prepare Slice (Filtered / Searched / Paginated) ---
         working_df = feed.tables[filename]
 
         if (
@@ -164,7 +161,6 @@ class FeedEditorPanel:
                 seq_sort = pd.to_numeric(working_df["stop_sequence"], errors="coerce")
                 working_df = working_df.assign(_s=seq_sort).sort_values(["trip_id", "_s"]).drop(columns=["_s"])
 
-        # Search bar + pagination controls
         with ui.row().classes("w-full items-center gap-3 flex-wrap"):
             search_inp = ui.input(
                 placeholder="Filter rows (press Enter)...",
@@ -287,7 +283,12 @@ class FeedEditorPanel:
         if not feed.raw_zip_bytes:
             ui.notify("Original ZIP unavailable.", type="warning")
             return
-        restored = await run.io_bound(reload_single_table_from_bytes, feed.raw_zip_bytes, filename)
+        try:
+            restored = await run.io_bound(reload_single_table_from_bytes, feed.raw_zip_bytes, filename)
+        except GTFSLoadError as exc:
+            with self.root:
+                ui.notify(str(exc), type="negative")
+            return
         self.state.record_change(self.prefix, filename, f"Reset {filename} to original", restored)
         self._render_active_table.refresh()
         with self.root:
@@ -321,9 +322,6 @@ class FeedEditorPanel:
         )
         self._render_active_table.refresh()
 
-    # -----------------------------------------------------------------------
-    # Inline Stop Times Cascader
-    # -----------------------------------------------------------------------
     def _render_stop_times_cascader(self, feed):
         stop_times_df = feed.tables.get("stop_times.txt")
         trips_df = feed.tables.get("trips.txt")
@@ -493,9 +491,6 @@ class FeedEditorPanel:
         self.page_num = 1
         self._render_active_table.refresh()
 
-    # -----------------------------------------------------------------------
-    # Inline Frequencies Cascader
-    # -----------------------------------------------------------------------
     def _render_frequencies_cascader(self, feed):
         freq_df = feed.tables.get("frequencies.txt")
         if freq_df is None or freq_df.empty:

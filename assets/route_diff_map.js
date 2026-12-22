@@ -1,5 +1,4 @@
-const RDIFF_STYLE_LIGHT = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
-const RDIFF_STYLE_DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+const RDIFF_COMMON = window.GtfsMapCommon;
 
 window._gtfsRouteDiffDeck = null;
 window._gtfsRouteDiffPayload = null;
@@ -17,14 +16,7 @@ window._gtfsRouteDiffAbort = null;
 window._gtfsRouteDiffDark = false;
 window._gtfsRouteDiffSplitCache = null;
 
-window._escRdHtml = function(str) {
-    return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-};
+window._escRdHtml = RDIFF_COMMON.escHtml;
 
 window._getRouteDiffSegmented = function(payload) {
     const cache = window._gtfsRouteDiffSplitCache;
@@ -43,36 +35,7 @@ window._getRouteDiffSegmented = function(payload) {
 };
 
 window._zoomRouteDiffBbox = function(bbox) {
-    if (!bbox || bbox.length < 4 || !window._gtfsRouteDiffDeck) return;
-    const [minLon, minLat, maxLon, maxLat] = bbox;
-    const centerLon = (minLon + maxLon) / 2;
-    const centerLat = (minLat + maxLat) / 2;
-    const container = document.getElementById('gtfs-rdiff-map-container');
-    const w = (container && container.clientWidth) ? container.clientWidth : 800;
-    const h = (container && container.clientHeight) ? container.clientHeight : 600;
-    const latRad = (lat) => {
-        const sin = Math.sin((Math.max(-85, Math.min(85, lat)) * Math.PI) / 180);
-        return Math.log((1 + sin) / (1 - sin)) / 2;
-    };
-    const lonFrac = Math.abs(maxLon - minLon) / 360;
-    const latFrac = Math.abs(latRad(maxLat) - latRad(minLat)) / (2 * Math.PI);
-    const pad = 0.78;
-    let zoom = 13.5;
-    if (lonFrac > 1e-6 || latFrac > 1e-6) {
-        const zLon = lonFrac > 1e-6 ? Math.log2((w * pad) / (512 * lonFrac)) : 16;
-        const zLat = latFrac > 1e-6 ? Math.log2((h * pad) / (512 * latFrac)) : 16;
-        zoom = Math.max(4, Math.min(16, Math.min(zLon, zLat)));
-    }
-    window._gtfsRouteDiffDeck.setProps({
-        initialViewState: {
-            longitude: centerLon,
-            latitude: centerLat,
-            zoom: zoom,
-            pitch: 0,
-            transitionDuration: 420,
-            _ts: Date.now(),
-        },
-    });
+    RDIFF_COMMON.zoomDeckToBbox(window._gtfsRouteDiffDeck, 'gtfs-rdiff-map-container', bbox, 420);
 };
 
 window.recenterRouteDiffMap = function() {
@@ -87,30 +50,8 @@ window.recenterRouteDiffMap = function() {
             return;
         }
     }
-    let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
-    let found = false;
-    for (const r of (payload.routes || [])) {
-        if (!r.bbox) continue;
-        found = true;
-        minLon = Math.min(minLon, r.bbox[0]);
-        minLat = Math.min(minLat, r.bbox[1]);
-        maxLon = Math.max(maxLon, r.bbox[2]);
-        maxLat = Math.max(maxLat, r.bbox[3]);
-    }
-    if (found) {
-        window._zoomRouteDiffBbox([minLon, minLat, maxLon, maxLat]);
-    } else {
-        deckInst.setProps({
-            initialViewState: {
-                longitude: payload.center_lon ?? -118.2437,
-                latitude: payload.center_lat ?? 34.0522,
-                zoom: payload.zoom ?? 10,
-                pitch: 0,
-                transitionDuration: 400,
-                _ts: Date.now(),
-            },
-        });
-    }
+    const bboxes = (payload.routes || []).map(r => r.bbox).filter(Boolean);
+    RDIFF_COMMON.recenterDeckFromBboxes(deckInst, 'gtfs-rdiff-map-container', bboxes, payload, 420);
 };
 
 window.toggleRouteDiffSidebar = function(forceOpen) {
@@ -122,11 +63,7 @@ window.toggleRouteDiffSidebar = function(forceOpen) {
 };
 
 window.resizeRouteDiffMap = function() {
-    requestAnimationFrame(() => {
-        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
-        try { window._gtfsRouteDiffDeck?.getMapboxMap?.()?.resize?.(); } catch (e) {}
-        try { window._gtfsRouteDiffDeck?.redraw?.(true); } catch (e) {}
-    });
+    RDIFF_COMMON.resizeDeck(window._gtfsRouteDiffDeck);
 };
 
 window._syncRouteDiffHoverDom = function() {
@@ -509,7 +446,7 @@ window._renderRouteDiffDeck = function(recenter) {
         window._gtfsRouteDiffDeck = new deck.DeckGL({
             container: container,
             map: maplibregl,
-            mapStyle: isDark ? RDIFF_STYLE_DARK : RDIFF_STYLE_LIGHT,
+            mapStyle: isDark ? RDIFF_COMMON.STYLE_DARK : RDIFF_COMMON.STYLE_LIGHT,
             initialViewState: viewState,
             controller: true,
             layers: layers,
@@ -596,7 +533,7 @@ window.setRouteDiffMapTheme = function(isDark) {
     if (window._gtfsRouteDiffDeck) {
         if (changed) {
             window._gtfsRouteDiffDeck.setProps({
-                mapStyle: nextDark ? RDIFF_STYLE_DARK : RDIFF_STYLE_LIGHT,
+                mapStyle: nextDark ? RDIFF_COMMON.STYLE_DARK : RDIFF_COMMON.STYLE_LIGHT,
             });
         }
         if (window._gtfsRouteDiffPayload) {
@@ -611,12 +548,7 @@ window.setRouteDiffDisplay = async function(opts) {
         show_rail_ref: !!(opts && opts.show_rail_ref),
     };
     if (window._gtfsRouteDiffOpts.show_rail_ref && window._gtfsRailGeojson === undefined) {
-        try {
-            const resp = await fetch('/api/gtfs-map/metro-reference');
-            if (resp.ok) window._gtfsRailGeojson = (await resp.json()) || null;
-        } catch (err) {
-            console.error('Failed to load Metro reference:', err);
-        }
+        await RDIFF_COMMON.loadRailGeojson();
     }
     if (window._gtfsRouteDiffPayload) {
         window._renderRouteDiffDeck(false);
@@ -636,23 +568,12 @@ window.refreshRouteDiffMap = async function(sessionId, opts) {
         show_rail_ref: !!(opts && opts.show_rail_ref),
     };
 
-    const fetchRetry = async (url) => {
-        if (typeof window._fetchJsonWithRetry === 'function') {
-            return window._fetchJsonWithRetry(url, controller.signal, 1);
-        }
-        const resp = await fetch(url, { signal: controller.signal });
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        return await resp.json();
-    };
-
     try {
-        const tasks = [fetchRetry('/api/route-diff/' + sessionId + '?t=' + Date.now())];
+        const tasks = [
+            RDIFF_COMMON.fetchJsonWithRetry('/api/route-diff/' + sessionId + '?t=' + Date.now(), controller.signal, 1),
+        ];
         if (window._gtfsRouteDiffOpts.show_rail_ref && window._gtfsRailGeojson === undefined) {
-            tasks.push(
-                fetchRetry('/api/gtfs-map/metro-reference').then(railData => {
-                    window._gtfsRailGeojson = railData || null;
-                })
-            );
+            tasks.push(RDIFF_COMMON.loadRailGeojson(controller.signal));
         }
         const results = await Promise.all(tasks);
         if (seq !== window._gtfsRouteDiffSyncSeq) return;

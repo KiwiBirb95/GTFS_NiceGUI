@@ -3,10 +3,11 @@ import json
 import pandas as pd
 from nicegui import background_tasks, run, ui
 
-from gtfs_core import (GTFS_FALLBACK_KEYS, GTFS_PRIMARY_KEYS,
-                       build_text_diff_html, compute_table_diff_duckdb,
-                       sort_gtfs_filenames)
-from state import AppState
+from gtfs_app.core.diff import (GTFS_FALLBACK_KEYS, GTFS_PRIMARY_KEYS,
+                                build_text_diff_html, compute_table_diff_duckdb)
+from gtfs_app.core.feed_io import sort_gtfs_filenames
+from gtfs_app.state import AppState
+from gtfs_app.ui.common import render_empty_state, run_js
 
 PAGE_SIZE = 2000
 
@@ -17,7 +18,6 @@ class CrossFeedDiffPanel:
         self.on_open_feeds = on_open_feeds
 
         self.selected_file: str | None = None
-        # self.diff_filter: str = "Only Diffs (Added / Removed / Modified)"
         self.diff_filter: str = "All Rows"
         self.match_key_choice: str = "auto"
         self.ignore_surrogate_ids: bool = True
@@ -28,7 +28,6 @@ class CrossFeedDiffPanel:
         self.active_tab: str = "grid"
         self.splitter_pct: float = 50.0
 
-        # Cached DuckDB result for the currently selected table
         self._cached_file: str | None = None
         self._cached_key: tuple | None = None
         self._merged_df: pd.DataFrame | None = None
@@ -41,7 +40,6 @@ class CrossFeedDiffPanel:
         self._grid_seq: int = 0
         self._match_select = None
 
-        # Jump cursors & UI handles
         self._jump_cursors = {"ADDED": -1, "MODIFIED": -1, "REMOVED": -1}
         self._pending_scroll_idx: int | None = None
         self._pending_jump_note: str | None = None
@@ -52,7 +50,6 @@ class CrossFeedDiffPanel:
         self._loading_row = None
         self._loading_label = None
 
-        # Lazy text diff state
         self.text_file: str | None = None
         self.text_split: bool = True
         self.text_max_rows = 500
@@ -114,7 +111,7 @@ class CrossFeedDiffPanel:
 
     def _sync_scroll_js(self, force_disable: bool = False):
         enabled = False if force_disable else (self.sync_scroll and self.active_tab == "grid")
-        self._run_js(f"window.setupGtfsDiffScrollSync({str(enabled).lower()});")
+        run_js(self.outer_container, f"window.setupGtfsDiffScrollSync({str(enabled).lower()});")
 
     async def ensure_fresh(self):
         if self.state.feed_a.tables and self.state.feed_b.tables:
@@ -323,12 +320,7 @@ class CrossFeedDiffPanel:
             )
 
     def _render_empty_state(self, has_a: bool, has_b: bool):
-        with ui.card().classes("w-full app-card p-8 items-center text-center gap-3").props("flat bordered"):
-            ui.icon("compare_arrows", color="primary").classes("text-4xl opacity-80")
-            ui.label("Cross-Feed Comparison").classes("text-lg font-semibold")
-            ui.label(
-                "Load both Feed A and Feed B GTFS archives to compare schema changes, added/removed records, and field-level diffs side by side."
-            ).classes("text-sm text-slate-500 dark:text-slate-400 max-w-xl")
+        def _status_pills():
             with ui.row().classes("items-center gap-3 flex-wrap justify-center mt-1"):
                 for label, ok in [("Feed A", has_a), ("Feed B", has_b)]:
                     cls = (
@@ -339,13 +331,15 @@ class CrossFeedDiffPanel:
                     with ui.row().classes(f"items-center gap-1.5 {cls}"):
                         ui.icon("check_circle" if ok else "radio_button_unchecked").classes("text-sm")
                         ui.label(f"{label}: {'Loaded' if ok else 'Pending'}").classes("text-xs font-medium")
-            if self.on_open_feeds:
-                ui.button(
-                    "Open Feeds Bar",
-                    icon="folder_zip",
-                    color="primary",
-                    on_click=self.on_open_feeds,
-                ).props("unelevated no-caps dense").classes("mt-1")
+
+        render_empty_state(
+            "compare_arrows",
+            "Cross-Feed Comparison",
+            "Load both Feed A and Feed B GTFS archives to compare schema changes, added/removed records, and field-level diffs side by side.",
+            on_open_feeds=self.on_open_feeds,
+            card=True,
+            extra_builder=_status_pills,
+        )
 
     def _autosize_columns(self):
         if self._grid_a is not None:
@@ -357,11 +351,6 @@ class CrossFeedDiffPanel:
         self.splitter_pct = 50.0
         if self._splitter is not None:
             self._splitter.value = 50.0
-
-    def _run_js(self, code: str):
-        client = self.outer_container.client
-        if not client.is_deleted:
-            client.run_javascript(code)
 
     def _on_subtab_change(self, e):
         self.active_tab = e.value
@@ -590,13 +579,11 @@ class CrossFeedDiffPanel:
         mod_idx = display_df.index[display_df["_diff_status"] == "MODIFIED"].tolist()
         rem_idx = display_df.index[display_df["_diff_status"] == "REMOVED"].tolist()
 
-        # Auto-match notice banner
         if summary.get("auto_note"):
             ui.label(f"Smart Match: {summary['auto_note']}").classes(
                 "w-full text-xs font-medium bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/30 px-3 py-1.5 rounded-lg"
             ).mark("compare-auto-note")
 
-        # Schema differences banner
         if summary["added_cols"] or summary["removed_cols"]:
             notes = []
             if summary["added_cols"]:
@@ -607,7 +594,6 @@ class CrossFeedDiffPanel:
                 "w-full text-xs bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20 px-3 py-1.5 rounded-lg"
             )
 
-        # Metrics + Quick Jump + Pagination Strip
         start_idx = (self.page_num - 1) * PAGE_SIZE
         end_idx = min(start_idx + PAGE_SIZE, total_rows)
         with ui.row().classes("w-full items-center gap-2 flex-wrap"):
@@ -680,7 +666,6 @@ class CrossFeedDiffPanel:
             )
             return
 
-        # Slice page and build AG Grid rows
         page_df = display_df.iloc[start_idx:end_idx]
         keys = summary["keys"]
         compare_cols = summary["compare_cols"]
@@ -804,7 +789,6 @@ class CrossFeedDiffPanel:
         rows_b = []
         statuses = page_df["_diff_status"].tolist()
 
-        # Vectorized extraction for speed
         key_data = {k: page_df[k].fillna("").astype(str).tolist() for k in keys}
         a_data = {c: page_df[f"a_{c}"].fillna("— [Not in Feed A] —").astype(str).tolist() for c in a_cols}
         b_data = {c: page_df[f"b_{c}"].fillna("— [Removed in Feed B] —").astype(str).tolist() for c in b_cols}
@@ -863,7 +847,6 @@ class CrossFeedDiffPanel:
                 self._status_label.text = note
             self._scroll_both(local_idx)
 
-    # --- Lazy Text Diff Tab ---
     def _update_text_diff(self, file=None, split=None, max_rows=None):
         if file is not None:
             self.text_file = file

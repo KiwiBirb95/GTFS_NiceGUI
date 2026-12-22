@@ -1,5 +1,5 @@
 .git/
-__pycache__/
+**/__pycache__/
 *.pyc
 *.pyo
 *.pyd
@@ -8,7 +8,10 @@ build/
 *.spec
 *.jar
 *.zip
+*.tar.gz
 *.log
+.build-venv/
+.github/
 .venv/
 venv/
 jre/

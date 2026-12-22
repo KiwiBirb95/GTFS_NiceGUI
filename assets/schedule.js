@@ -40,14 +40,7 @@
         pausedExpanded: false,
     };
 
-    function escHtml(s) {
-        return String(s == null ? '' : s)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
+    const escHtml = window.GtfsMapCommon.escHtml;
 
     function pad2(n) {
         return n < 10 ? '0' + n : '' + n;
@@ -716,9 +709,7 @@
         }
         const url = `/api/schedule/${encodeURIComponent(uiState.sessionId)}/${encodeURIComponent(uiState.prefix)}/day?${qs.toString()}`;
         try {
-            const resp = await fetch(url, { signal: ac.signal });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const data = await resp.json();
+            const data = await window.GtfsMapCommon.fetchJsonWithRetry(url, ac.signal, 1);
             if (ac.signal.aborted) return;
             uiState.dayData = data;
             if (!uiState.selectedRoutes && Array.isArray(data.selected_routes)) {
@@ -993,9 +984,7 @@
 
         const url = `/api/schedule/${encodeURIComponent(sessionId)}/${encodeURIComponent(prefix)}/calendar?v=${encodeURIComponent(version)}`;
         try {
-            const resp = await fetch(url, { signal: ac.signal });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const cal = await resp.json();
+            const cal = await window.GtfsMapCommon.fetchJsonWithRetry(url, ac.signal, 1);
             if (ac.signal.aborted) return;
             window._gtfsScheduleCache[cacheKey] = cal;
             uiState.calData = cal;

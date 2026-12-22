@@ -8,7 +8,7 @@ Interactive web workspace for inspecting, comparing, editing, and validating **G
 - **Cross-Feed Diff:** Side-by-side table and text comparison between Feed A and Feed B.
 - **AG-Grid Editors & History:** In-browser table editing with per-feed Undo/Redo history, column clearing, row add/delete, table reset, and modified ZIP export.
 - **MobilityData GTFS Validator:** Integrated validation runner (`gtfs-validator-8.0.1-cli.jar`) with HTML report viewing and console logs.
-- **Resource Guardrails (`guardrails.py`):** Container-aware RAM monitoring (`cgroup_v2`/`cgroup_v1`/`/proc/meminfo`), soft/hard memory pause thresholds, idle-session cleanup, upload size caps, and queued validator execution with live `/api/health` telemetry.
+- **Resource Guardrails (`gtfs_app/guardrails.py`):** Container-aware RAM monitoring (`cgroup_v2`/`cgroup_v1`/`/proc/meminfo`), soft/hard memory pause thresholds, idle-session cleanup, upload size caps, and queued validator execution with live `/api/health` telemetry.
 
 ---
 
@@ -45,7 +45,13 @@ Run these inside `~/gtfs-studio` on your Oracle Cloud VM (`161.153.23.69`):
 
 ## Architecture Overview
 
-- `Dockerfile` defines the **image** (Python 3.13 slim, Java JRE, `pip install`, `gtfs-validator-8.0.1-cli.jar`, `LA_Metro_System.geojson`, Python source, `assets/`, running as non-root `appuser`).
+- `main.py`: Thin entry point (`create_app()`, `find_free_port()`, `ui.run()`).
+- `gtfs_app/`:
+  - `app.py` (NiceGUI setup, static files, CSS/JS head order, startup reaper, router/page registration inside `create_app()`), `api.py` (FastAPI `APIRouter` endpoints), `state.py`, `guardrails.py`, `paths.py` (project root & PyInstaller path resolution).
+  - `core/`: Pure calculation modules with no UI imports (`common`, `feed_io`, `editing`, `diff`, `shapes`, `spatial`, `route_diff`, `schedule`, `validator`, `mobility_db`).
+  - `ui/`: NiceGUI panels and page assembly (`common`, `page`, `map_panel`, `route_diff_panel`, `schedule_panel`, `compare_panel`, `editor_panel`, `catalog_panel`, `validator_panel`).
+- `assets/`: Frontend CSS/JS (`map_common.js` loaded first, then `map.js`, `route_diff_map.js`, `schedule.js`, `app.js`).
+- `Dockerfile` defines the **image** (Python 3.13 slim, Java JRE, `pip install`, `gtfs-validator-8.0.1-cli.jar`, `LA_Metro_System.geojson`, `main.py`, `gtfs_app/`, `assets/`, running as non-root `appuser`).
 - `docker-compose.yml` wires and limits the **containers**:
   - `gtfs-studio`: capped at `9g` RAM (`mem_limit: 9g`) and `1.8` CPUs, port `8080` exposed only inside Docker's private network.
   - `caddy`: reverse proxy on host ports `80` / `443` with automatic Let's Encrypt HTTPS, WebSocket streaming, and `110MB` max request size (`Caddyfile`).
@@ -79,12 +85,14 @@ Configure these in `.env` on the VM (all optional; defaults shown):
 | `PORT` | `8080` | Server HTTP port |
 | `SHOW_BROWSER` | `true` (`false` in Docker) | Auto-open browser tab on startup |
 | `GTFS_MAX_UPLOAD_MB` | `100` | Max GTFS `.zip` upload size (MB) |
+| `GTFS_MAX_UNZIPPED_MB` | `1500` | Max total uncompressed `.txt` size per GTFS `.zip` (MB) |
 | `GTFS_RAM_SOFT_PCT` | `75` | Memory % threshold to pause new uploads/validations |
 | `GTFS_RAM_HARD_PCT` | `88` | Memory % threshold to evict oldest idle sessions |
 | `GTFS_IDLE_TIMEOUT_SEC` | `1800` | Seconds before idle session feeds are cleared (30 min) |
 | `GTFS_MAX_LOADED_SESSIONS` | `20` | Max concurrent sessions with loaded feeds |
 | `GTFS_MAX_VALIDATORS` | `1` | Max concurrent GTFS Validator Java runs |
 | `GTFS_JAVA_XMX` | `2g` | JVM `-Xmx` heap cap for GTFS Validator |
+| `GTFS_VALIDATOR_JAR` | *(bundled JAR)* | Optional operator-only absolute path to a GTFS Validator CLI JAR |
 
 ---
 
@@ -109,7 +117,7 @@ sudo crontab -l
 If your local network blocks outbound SSH port `22`, bundle the app from PowerShell and upload via **OCI Cloud Shell**:
 
 ```powershell
-$files = (Get-ChildItem -File -Filter *.py).Name + @("LA_Metro_System.geojson","requirements.txt","Dockerfile",".dockerignore","Caddyfile","docker-compose.yml","assets","deploy")
+$files = @("main.py","gtfs_app","LA_Metro_System.geojson","requirements.txt","Dockerfile",".dockerignore","Caddyfile","docker-compose.yml","assets","deploy")
 tar -czf gtfs-deploy.tar.gz $files
 ```
 
