@@ -68,6 +68,21 @@
         -webkit-backdrop-filter: blur(10px);
     }
 
+    .workspace-tabs .q-tab {
+        flex: 0 0 104px;
+        width: 104px;
+        min-width: 104px;
+        padding-left: 6px;
+        padding-right: 6px;
+    }
+    .workspace-tabs .q-tab__label {
+        white-space: nowrap;
+    }
+    .workspace-tabs .q-tab .q-badge--floating {
+        top: 4px;
+        right: 12px;
+    }
+
     .app-card {
         background: var(--app-surface) !important;
         border: 1px solid var(--app-border) !important;

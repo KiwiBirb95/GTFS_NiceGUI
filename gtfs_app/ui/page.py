@@ -15,6 +15,7 @@ from gtfs_app.ui.editor_panel import FeedEditorPanel
 from gtfs_app.ui.map_panel import DualMapPanel
 from gtfs_app.ui.route_diff_panel import RouteSpatialDiffPanel
 from gtfs_app.ui.schedule_panel import SchedulePanel
+from gtfs_app.ui.stops_fare_panel import StopsFarePanel
 
 logger = logging.getLogger(__name__)
 _BADGE_TABLES = {"calendar.txt", "calendar_dates.txt", "feed_info.txt"}
@@ -120,6 +121,7 @@ def index_page():
 
     # --- Top Sticky Frosted Header Bar ---
     async def on_workspace_tab_change(e):
+        update_feed_bar_visibility(e.value)
         if e.value == "map":
             ui.timer(0.05, lambda: ui.run_javascript("window.resizeGtfsMap && window.resizeGtfsMap();"), once=True)
         elif e.value == "route_diff":
@@ -131,6 +133,8 @@ def index_page():
             ui.timer(0.02, diff_panel.ensure_fresh, once=True)
         elif e.value == "catalog":
             ui.timer(0.03, catalog_panel.ensure_fresh, once=True)
+        elif e.value == "stops_fare":
+            ui.timer(0.02, stops_fare_panel.refresh_feed_source, once=True)
 
     with ui.header(elevated=False).classes("app-header items-center justify-between px-4 py-1.5 gap-3"):
         with ui.row().classes("flex-1 min-w-0 items-center gap-2"):
@@ -144,7 +148,7 @@ def index_page():
 
         with ui.tabs(value="map", on_change=on_workspace_tab_change).props(
             "dense no-caps indicator-color=primary"
-        ).classes("shrink-0").mark("workspace-tabs") as workspace_tabs:
+        ).classes("shrink-0 workspace-tabs").mark("workspace-tabs") as workspace_tabs:
             ui.tab("map", label="Map", icon="map")
             with ui.tab("route_diff", label="Route Diff", icon="alt_route"):
                 route_diff_ready_badge = ui.badge("", color="positive").props("floating rounded")
@@ -153,7 +157,10 @@ def index_page():
             with ui.tab("compare", label="Compare", icon="compare_arrows"):
                 compare_ready_badge = ui.badge("", color="positive").props("floating rounded")
                 compare_ready_badge.set_visibility(False)
-            tab_editors = ui.tab("editors", label="Editors", icon="edit_note")
+            with ui.tab("editors", label="Editors", icon="edit_note"):
+                editors_count_badge = ui.badge("0", color="primary").props("floating rounded")
+                editors_count_badge.set_visibility(False)
+            ui.tab("stops_fare", label="STOPS Fares", icon="payments")
             ui.tab("catalog", label="Feeds", icon="cloud_download")
 
         with ui.row().classes("flex-1 min-w-0 items-center justify-end gap-2"):
@@ -197,6 +204,13 @@ def index_page():
         def open_feeds_bar():
             set_feeds_bar(True)
 
+        feed_cards: dict[str, ui.card] = {}
+
+        def update_feed_bar_visibility(tab_name: str):
+            card_b = feed_cards.get("feed_b")
+            if card_b is not None:
+                card_b.visible = tab_name != "stops_fare"
+
         def update_header_indicators():
             has_a = bool(state.feed_a.tables)
             has_b = bool(state.feed_b.tables)
@@ -204,7 +218,8 @@ def index_page():
             feeds_btn.text = f"Feeds ({loaded}/2)"
             compare_ready_badge.set_visibility(has_a and has_b)
             route_diff_ready_badge.set_visibility(has_a and has_b)
-            tab_editors.label = f"Editors ({loaded})" if loaded else "Editors"
+            editors_count_badge.text = str(loaded)
+            editors_count_badge.set_visibility(loaded > 0)
 
         download_btns: dict[str, ui.button] = {}
         service_badge_refreshers: dict[str, object] = {}
@@ -269,6 +284,7 @@ def index_page():
             if schedule_active_tabs and workspace_tabs.value == "schedule":
                 ui.timer(0.02, schedule_panel.ensure_fresh, once=True)
             rebuild_editors_panel()
+            stops_fare_panel.refresh_feed_source()
             refresh_history_drawer()
             update_header_indicators()
 
@@ -339,7 +355,9 @@ def index_page():
                         "feed-b-card",
                     ),
                 ]:
-                    with ui.card().classes(f"flex-1 min-w-0 app-card {card_cls} p-3 gap-2").props("flat bordered").mark(card_mark):
+                    card = ui.card().classes(f"flex-1 min-w-0 app-card {card_cls} p-3 gap-2").props("flat bordered").mark(card_mark)
+                    feed_cards[pfx] = card
+                    with card:
                         with ui.row().classes("w-full items-center justify-between gap-2"):
                             with ui.row().classes("items-center gap-2"):
                                 ui.element("span").classes(f"inline-block w-2.5 h-2.5 rounded-full {dot_cls}")
@@ -484,6 +502,9 @@ def index_page():
 
             with ui.tab_panel("editors").classes("p-0"):
                 render_editors_panel()
+
+            with ui.tab_panel("stops_fare").classes("p-0"):
+                stops_fare_panel = StopsFarePanel(state, on_open_feeds=open_feeds_bar)
 
             with ui.tab_panel("catalog").classes("p-0"):
                 catalog_panel = FeedCatalogPanel(state, on_load_feed_bytes=load_feed_bytes)

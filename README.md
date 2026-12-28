@@ -8,6 +8,7 @@ Interactive web workspace for inspecting, comparing, editing, and validating **G
 - **Cross-Feed Diff:** Side-by-side table and text comparison between Feed A and Feed B.
 - **AG-Grid Editors & History:** In-browser table editing with per-feed Undo/Redo history, column clearing, row add/delete, table reset, and modified ZIP export.
 - **MobilityData GTFS Validator:** Integrated validation runner (`gtfs-validator-8.0.1-cli.jar`) with HTML report viewing and console logs.
+- **STOPS Fares Editor:** Edit, import from loaded GTFS ZIP feeds (`stops.txt`, `fare_rules.txt`, `fare_attributes.txt`), view Table/Matrix zone fares with mirrored edits, and download `STOPS_fare_structure.ctl`, renumbered `stops.txt`, and `zone_mapping.csv`.
 - **Resource Guardrails (`gtfs_app/guardrails.py`):** Container-aware RAM monitoring (`cgroup_v2`/`cgroup_v1`/`/proc/meminfo`), soft/hard memory pause thresholds, idle-session cleanup, upload size caps, and queued validator execution with live `/api/health` telemetry.
 
 ---
@@ -48,8 +49,8 @@ Run these inside `~/gtfs-studio` on your Oracle Cloud VM (`161.153.23.69`):
 - `main.py`: Thin entry point (`create_app()`, `find_free_port()`, `ui.run()`).
 - `gtfs_app/`:
   - `app.py` (NiceGUI setup, static files, CSS/JS head order, startup reaper, router/page registration inside `create_app()`), `api.py` (FastAPI `APIRouter` endpoints), `state.py`, `guardrails.py`, `paths.py` (project root & PyInstaller path resolution).
-  - `core/`: Pure calculation modules with no UI imports (`common`, `feed_io`, `editing`, `diff`, `shapes`, `spatial`, `route_diff`, `schedule`, `validator`, `mobility_db`).
-  - `ui/`: NiceGUI panels and page assembly (`common`, `page`, `map_panel`, `route_diff_panel`, `schedule_panel`, `compare_panel`, `editor_panel`, `catalog_panel`, `validator_panel`).
+  - `core/`: Pure calculation modules with no UI imports (`common`, `feed_io`, `editing`, `diff`, `shapes`, `spatial`, `route_diff`, `schedule`, `validator`, `mobility_db`, `ctl_parser`, `gtfs_fare_import`).
+  - `ui/`: NiceGUI panels and page assembly (`common`, `page`, `map_panel`, `route_diff_panel`, `schedule_panel`, `compare_panel`, `editor_panel`, `stops_fare_panel`, `catalog_panel`, `validator_panel`).
 - `assets/`: Frontend CSS/JS (`map_common.js` loaded first, then `map.js`, `route_diff_map.js`, `schedule.js`, `app.js`).
 - `Dockerfile` defines the **image** (Python 3.13 slim, Java JRE, `pip install`, `gtfs-validator-8.0.1-cli.jar`, `LA_Metro_System.geojson`, `main.py`, `gtfs_app/`, `assets/`, running as non-root `appuser`).
 - `docker-compose.yml` wires and limits the **containers**:
